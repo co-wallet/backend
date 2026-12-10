@@ -1,13 +1,15 @@
 package main
 
 import (
-	"github.com/stretchr/testify/require"
+	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMonefyRequiresAuthentication(t *testing.T) {
-	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	for _, path := range []string{"/api/imports/monefy/availability", "/api/imports/monefy/preview", "/api/imports/monefy/id/options", "/api/imports/monefy/id/confirm"} {
 		method := "POST"
 		if path == "/api/imports/monefy/availability" {
@@ -16,5 +18,18 @@ func TestMonefyRequiresAuthentication(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
 		require.Equal(t, 401, w.Code)
+	}
+}
+
+func TestMCPConnectionsRequireWebSession(t *testing.T) {
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		path := "/api/users/me/mcp-connections"
+		if method == http.MethodDelete {
+			path += "/id"
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		require.Equal(t, http.StatusUnauthorized, w.Code)
 	}
 }

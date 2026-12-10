@@ -17,6 +17,7 @@ import (
 	categoryhandler "github.com/co-wallet/backend/internal/handler/category"
 	currencyhandler "github.com/co-wallet/backend/internal/handler/currency"
 	invitehandler "github.com/co-wallet/backend/internal/handler/invite"
+	mcpconnectionhandler "github.com/co-wallet/backend/internal/handler/mcpconnection"
 	monefyhandler "github.com/co-wallet/backend/internal/handler/monefy"
 	taghandler "github.com/co-wallet/backend/internal/handler/tag"
 	transactionhandler "github.com/co-wallet/backend/internal/handler/transaction"
@@ -38,6 +39,7 @@ func newRouter(
 	inviteSvc *service.InviteService,
 	accountRepo *repository.AccountRepository,
 	importSvc *service.ImportService,
+	mcpConnectionSvc *service.MCPConnectionService,
 ) http.Handler {
 	authHandler := authhandler.New(authSvc, userSvc)
 	accountHandler := accounthandler.New(accountSvc, userSvc)
@@ -49,6 +51,7 @@ func newRouter(
 	adminHandler := adminhandler.New(adminSvc)
 	inviteHandler := invitehandler.New(inviteSvc)
 	importHandler := monefyhandler.New(importSvc)
+	mcpConnectionHandler := mcpconnectionhandler.New(mcpConnectionSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
@@ -94,6 +97,9 @@ func newRouter(
 			r.Get("/users", authHandler.ListUsers)
 			r.Get("/users/me", authHandler.Me)
 			r.Patch("/users/me", authHandler.UpdateMe)
+			r.Get("/users/me/mcp-connections", mcpConnectionHandler.List)
+			r.Post("/users/me/mcp-connections", mcpConnectionHandler.Create)
+			r.Delete("/users/me/mcp-connections/{connectionID}", mcpConnectionHandler.Revoke)
 
 			r.Get("/categories", categoryHandler.List)
 			r.Post("/categories", categoryHandler.Create)
