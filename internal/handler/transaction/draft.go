@@ -23,6 +23,7 @@ type draftService interface {
 	Get(context.Context, string, string) (model.DraftPackage, error)
 	EditProposal(context.Context, string, string, string, model.DraftProposalEdit) (model.DraftPackage, error)
 	Confirm(context.Context, string, string, int64, []string) (model.DraftPackage, error)
+	ProjectBalances(context.Context, string, string, int64, []string) ([]model.DraftBalanceProjection, error)
 }
 
 type DraftHandler struct {
@@ -38,6 +39,7 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Get("/{packageID}", h.get)
 	r.Patch("/{packageID}/proposals/{proposalID}", h.edit)
 	r.Post("/{packageID}/confirm", h.confirm)
+	r.Post("/{packageID}/balance-preview", h.balancePreview)
 }
 
 func noStoreDraft(next http.Handler) http.Handler {
@@ -166,6 +168,32 @@ func (h *DraftHandler) confirm(w http.ResponseWriter, r *http.Request) {
 	writeDraft(w, result, http.StatusOK, err)
 }
 
+func (h *DraftHandler) balancePreview(w http.ResponseWriter, r *http.Request) {
+	var req confirmDraftRequest
+	if !decodeDraft(w, r, &req) {
+		return
+	}
+	rows, err := h.drafts.ProjectBalances(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), req.Version, req.ProposalIDs)
+	if err != nil {
+		writeDraftError(w, err)
+		return
+	}
+	result := make([]draftBalanceResponse, len(rows))
+	for i, row := range rows {
+		result[i] = draftBalanceResponse{row.AccountID, row.AccountName, row.Currency, row.Current, row.Change, row.Projected}
+	}
+	httputil.JSONResponse(w, result, http.StatusOK)
+}
+
+type draftBalanceResponse struct {
+	AccountID   string `json:"accountId"`
+	AccountName string `json:"accountName"`
+	Currency    string `json:"currency"`
+	Current     string `json:"current"`
+	Change      string `json:"change"`
+	Projected   string `json:"projected"`
+}
+
 type draftSummaryResponse struct {
 	ID        string     `json:"id"`
 	AuthorID  string     `json:"authorId"`
@@ -225,19 +253,7 @@ func draftDiagnostics(raw json.RawMessage) json.RawMessage {
 
 func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err error) {
 	if err != nil {
-		var conflict *service.DraftConfirmationConflict
-		if errors.As(err, &conflict) {
-			proposals := make([]proposalConflictResponse, len(conflict.Proposals))
-			for i, p := range conflict.Proposals {
-				proposals[i] = proposalConflictResponse{p.ProposalID, p.Reason}
-			}
-			httputil.JSONResponse(w, struct {
-				Error     string                     `json:"error"`
-				Conflicts []proposalConflictResponse `json:"conflicts"`
-			}{conflict.Error(), proposals}, http.StatusConflict)
-			return
-		}
-		httputil.HandleServiceError(w, err)
+		writeDraftError(w, err)
 		return
 	}
 	proposals := make([]draftProposalResponse, len(draft.Proposals))
@@ -249,4 +265,20 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 		}
 	}
 	httputil.JSONResponse(w, draftResponse{toDraftSummary(draft.DraftPackageSummary), draftDiagnostics(draft.Diagnostics), proposals}, status)
+}
+
+func writeDraftError(w http.ResponseWriter, err error) {
+	var conflict *service.DraftConfirmationConflict
+	if !errors.As(err, &conflict) {
+		httputil.HandleServiceError(w, err)
+		return
+	}
+	proposals := make([]proposalConflictResponse, len(conflict.Proposals))
+	for i, p := range conflict.Proposals {
+		proposals[i] = proposalConflictResponse{p.ProposalID, p.Reason}
+	}
+	httputil.JSONResponse(w, struct {
+		Error     string                     `json:"error"`
+		Conflicts []proposalConflictResponse `json:"conflicts"`
+	}{conflict.Error(), proposals}, http.StatusConflict)
 }
