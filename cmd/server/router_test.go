@@ -33,3 +33,13 @@ func TestMCPConnectionsRequireWebSession(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, w.Code)
 	}
 }
+
+func TestMCPRequiresConnection(t *testing.T) {
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/api/mcp", nil))
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+		require.Equal(t, "Bearer", w.Header().Get("WWW-Authenticate"))
+	}
+}
