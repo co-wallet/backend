@@ -39,6 +39,7 @@ type TransactionResponse struct {
 	Date                   time.Time       `json:"date"`
 	CreatedBy              string          `json:"createdBy"`
 	CreatedAt              time.Time       `json:"createdAt"`
+	Revision               int64           `json:"revision"`
 	Shares                 []ShareResponse `json:"shares"`
 	Tags                   []TagResponse   `json:"tags"`
 }
@@ -79,6 +80,7 @@ func toTransactionResponse(tx model.Transaction) TransactionResponse {
 		Date:                   tx.Date,
 		CreatedBy:              tx.CreatedBy,
 		CreatedAt:              tx.CreatedAt,
+		Revision:               tx.Revision,
 		Shares:                 shares,
 		Tags:                   tags,
 	}

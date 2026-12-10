@@ -35,7 +35,7 @@ func TestMCPServer(t *testing.T) {
 	require.NoError(t, err)
 
 	server := httptest.NewServer(newRouter(auth, service.NewUserService(users), accountSvc, nil, nil, nil, nil,
-		nil, nil, nil, accounts, nil, connections))
+		nil, nil, nil, accounts, nil, connections, nil))
 	t.Cleanup(server.Close)
 	const path = "/api/mcp"
 	const toolName = "list_accounts"

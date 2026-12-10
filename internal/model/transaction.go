@@ -34,6 +34,7 @@ type Transaction struct {
 	CreatedBy             string
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	Revision              int64
 	Shares                []TransactionShare
 	Tags                  []Tag
 }
@@ -68,6 +69,7 @@ type UpdateTransactionReq struct {
 	ToAccountID           *string
 	Amount                *float64
 	ToAmount              *float64
+	ExchangeRate          *float64
 	DefaultCurrency       *string
 	DefaultCurrencyAmount *float64
 	CategoryID            *string

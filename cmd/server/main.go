@@ -96,6 +96,7 @@ func main() {
 	categorySvc := service.NewCategoryService(categoryRepo)
 	tagSvc := service.NewTagService(tagRepo)
 	transactionSvc := service.NewTransactionService(pool, transactionRepo, accountRepo, tagRepo)
+	transactionDraftSvc := service.NewTransactionDraftService(pool, transactionRepo, accountRepo, tagRepo)
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
 	currencySvc := service.NewCurrencyService(currencyRepo)
 	adminSvc := service.NewAdminService(adminRepo, currencySvc)
@@ -116,7 +117,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      newRouter(authSvc, userSvc, accountSvc, categorySvc, transactionSvc, tagSvc, analyticsSvc, currencySvc, adminSvc, inviteSvc, accountRepo, importSvc, mcpConnectionSvc),
+		Handler:      newRouter(authSvc, userSvc, accountSvc, categorySvc, transactionSvc, tagSvc, analyticsSvc, currencySvc, adminSvc, inviteSvc, accountRepo, importSvc, mcpConnectionSvc, transactionDraftSvc),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,

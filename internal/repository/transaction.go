@@ -48,11 +48,11 @@ func (r *TransactionRepository) createLocked(ctx context.Context, tx model.Trans
 		     default_currency, default_currency_amount,
 		     category_id, description, date, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-		RETURNING id, created_at, updated_at`,
+		RETURNING id, created_at, updated_at, revision`,
 		tx.AccountID, tx.ToAccountID, tx.ToAmount, tx.Type, tx.Amount, tx.Currency, tx.ExchangeRate,
 		tx.DefaultCurrency, tx.DefaultCurrencyAmount,
 		tx.CategoryID, tx.Description, tx.Date, tx.CreatedBy,
-	).Scan(&tx.ID, &tx.CreatedAt, &tx.UpdatedAt)
+	).Scan(&tx.ID, &tx.CreatedAt, &tx.UpdatedAt, &tx.Revision)
 	if err != nil {
 		return model.Transaction{}, err
 	}
@@ -67,17 +67,26 @@ func (r *TransactionRepository) createLocked(ctx context.Context, tx model.Trans
 }
 
 func (r *TransactionRepository) GetByID(ctx context.Context, id string) (model.Transaction, error) {
+	return r.getByID(ctx, id, "")
+}
+
+// GetForUpdate locks the transaction before reading its shares or tags.
+func (r *TransactionRepository) GetForUpdate(ctx context.Context, id string) (model.Transaction, error) {
+	return r.getByID(ctx, id, " FOR UPDATE")
+}
+
+func (r *TransactionRepository) getByID(ctx context.Context, id, lock string) (model.Transaction, error) {
 	var tx model.Transaction
 	err := r.db.QueryRow(ctx, `
 		SELECT id, account_id, to_account_id, to_amount, type, amount, currency, exchange_rate,
 		       default_currency, default_currency_amount,
-		       category_id, description, date, created_by, created_at, updated_at
-		FROM transactions WHERE id = $1`, id,
+		       category_id, description, date, created_by, created_at, updated_at, revision
+		FROM transactions WHERE id = $1`+lock, id,
 	).Scan(
 		&tx.ID, &tx.AccountID, &tx.ToAccountID, &tx.ToAmount, &tx.Type, &tx.Amount, &tx.Currency, &tx.ExchangeRate,
 		&tx.DefaultCurrency, &tx.DefaultCurrencyAmount,
 		&tx.CategoryID, &tx.Description, &tx.Date, &tx.CreatedBy,
-		&tx.CreatedAt, &tx.UpdatedAt,
+		&tx.CreatedAt, &tx.UpdatedAt, &tx.Revision,
 	)
 	if isNoRows(err) {
 		return model.Transaction{}, fmt.Errorf("transaction %s: %w", id, apperr.ErrNotFound)
@@ -102,7 +111,7 @@ func (r *TransactionRepository) List(ctx context.Context, userID string, f model
 		SELECT DISTINCT t.id, t.account_id, t.to_account_id, t.to_amount, t.type, t.amount, t.currency,
 		       t.exchange_rate, t.default_currency, t.default_currency_amount,
 		       t.category_id, t.description, t.date,
-		       t.created_by, t.created_at, t.updated_at,
+		       t.created_by, t.created_at, t.updated_at, t.revision,
 		       NOT (a.owner_id = $1 OR EXISTS (SELECT 1 FROM account_members am WHERE am.account_id = a.id AND am.user_id = $1))
 		FROM transactions t
 		JOIN accounts a ON a.id = t.account_id
@@ -195,7 +204,7 @@ func (r *TransactionRepository) List(ctx context.Context, userID string, f model
 			&tx.ID, &tx.AccountID, &tx.ToAccountID, &tx.ToAmount, &tx.Type, &tx.Amount, &tx.Currency,
 			&tx.ExchangeRate, &tx.DefaultCurrency, &tx.DefaultCurrencyAmount,
 			&tx.CategoryID, &tx.Description, &tx.Date,
-			&tx.CreatedBy, &tx.CreatedAt, &tx.UpdatedAt, &tx.ReadOnly,
+			&tx.CreatedBy, &tx.CreatedAt, &tx.UpdatedAt, &tx.Revision, &tx.ReadOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -243,14 +252,14 @@ func (r *TransactionRepository) updateLocked(ctx context.Context, tx model.Trans
 		WHERE id = $1
 		RETURNING id, account_id, to_account_id, to_amount, type, amount, currency, exchange_rate,
 		          default_currency, default_currency_amount,
-		          category_id, description, date, created_by, created_at, updated_at`,
+		          category_id, description, date, created_by, created_at, updated_at, revision`,
 		tx.ID, tx.Amount, tx.ToAmount, tx.CategoryID, tx.Description, tx.Date, tx.DefaultCurrency, tx.DefaultCurrencyAmount,
 		tx.AccountID, tx.ToAccountID, tx.Currency, tx.ExchangeRate,
 	).Scan(
 		&tx.ID, &tx.AccountID, &tx.ToAccountID, &tx.ToAmount, &tx.Type, &tx.Amount, &tx.Currency, &tx.ExchangeRate,
 		&tx.DefaultCurrency, &tx.DefaultCurrencyAmount,
 		&tx.CategoryID, &tx.Description, &tx.Date, &tx.CreatedBy,
-		&tx.CreatedAt, &tx.UpdatedAt,
+		&tx.CreatedAt, &tx.UpdatedAt, &tx.Revision,
 	)
 	if isNoRows(err) {
 		return model.Transaction{}, fmt.Errorf("transaction %s: %w", tx.ID, apperr.ErrNotFound)

@@ -32,18 +32,24 @@ type AccountRepoForTx interface {
 }
 
 type TransactionService struct {
-	withTx   func(context.Context, func(*TransactionService) error) error
-	repo     TransactionRepo
-	accounts AccountRepoForTx
-	tags     TagRepo
+	withTx       func(context.Context, func(*TransactionService) error) error
+	getForUpdate func(context.Context, string) (model.Transaction, error)
+	repo         TransactionRepo
+	accounts     AccountRepoForTx
+	tags         TagRepo
 }
 
 func NewTransactionService(pool *pgxpool.Pool, repo *repository.TransactionRepository, accounts *repository.AccountRepository, tags *repository.TagRepository) *TransactionService {
 	return &TransactionService{repo: repo, accounts: accounts, tags: tags, withTx: func(ctx context.Context, fn func(*TransactionService) error) error {
 		return db.WithTx(ctx, pool, func(tx pgx.Tx) error {
-			return fn(&TransactionService{repo: repo.WithTx(tx), accounts: accounts.WithTx(tx), tags: tags.WithTx(tx)})
+			return fn(transactionServiceInTx(tx, repo, accounts, tags))
 		})
 	}}
+}
+
+func transactionServiceInTx(tx pgx.Tx, repo *repository.TransactionRepository, accounts *repository.AccountRepository, tags *repository.TagRepository) *TransactionService {
+	scoped := repo.WithTx(tx)
+	return &TransactionService{repo: scoped, getForUpdate: scoped.GetForUpdate, accounts: accounts.WithTx(tx), tags: tags.WithTx(tx)}
 }
 
 func (s *TransactionService) Create(ctx context.Context, userID string, req model.CreateTransactionReq) (model.Transaction, error) {
@@ -57,6 +63,14 @@ func (s *TransactionService) Create(ctx context.Context, userID string, req mode
 		return result, err
 	}
 
+	tx, err := s.prepareCreate(ctx, userID, req)
+	if err != nil {
+		return model.Transaction{}, err
+	}
+	return s.writeCreate(ctx, userID, tx, req.Tags)
+}
+
+func (s *TransactionService) prepareCreate(ctx context.Context, userID string, req model.CreateTransactionReq) (model.Transaction, error) {
 	if err := s.validateCreate(req); err != nil {
 		return model.Transaction{}, err
 	}
@@ -134,18 +148,24 @@ func (s *TransactionService) Create(ctx context.Context, userID string, req mode
 		return model.Transaction{}, err
 	}
 
-	tx, err = s.repo.Create(ctx, tx)
+	tx.ReadOnly = !isMember
+	return tx, nil
+}
+
+func (s *TransactionService) writeCreate(ctx context.Context, userID string, tx model.Transaction, tags []string) (model.Transaction, error) {
+	readOnly := tx.ReadOnly
+	tx, err := s.repo.Create(ctx, tx)
 	if err != nil {
 		return model.Transaction{}, err
 	}
 
-	if len(req.Tags) > 0 {
-		tx.Tags, err = s.tags.UpsertForTransaction(ctx, tx.ID, userID, req.Tags)
+	if len(tags) > 0 {
+		tx.Tags, err = s.tags.UpsertForTransaction(ctx, tx.ID, userID, tags)
 		if err != nil {
 			return model.Transaction{}, err
 		}
 	}
-	tx.ReadOnly = !isMember
+	tx.ReadOnly = readOnly
 	return transferView(tx), nil
 }
 
@@ -211,10 +231,22 @@ func (s *TransactionService) Update(ctx context.Context, userID, id string, req 
 		return result, err
 	}
 
-	existing, err := s.repo.GetByID(ctx, id)
+	read := s.repo.GetByID
+	if s.getForUpdate != nil {
+		read = s.getForUpdate
+	}
+	existing, err := read(ctx, id)
 	if err != nil {
 		return model.Transaction{}, err
 	}
+	tx, err := s.prepareUpdate(ctx, userID, existing, req)
+	if err != nil {
+		return model.Transaction{}, err
+	}
+	return s.writeUpdate(ctx, userID, tx, req.Tags)
+}
+
+func (s *TransactionService) prepareUpdate(ctx context.Context, userID string, existing model.Transaction, req model.UpdateTransactionReq) (model.Transaction, error) {
 	isMember, err := s.accounts.IsMember(ctx, existing.AccountID, userID)
 	if err != nil {
 		return model.Transaction{}, err
@@ -296,6 +328,9 @@ func (s *TransactionService) Update(ctx context.Context, userID, id string, req 
 	} else if req.ToAmount != nil {
 		return model.Transaction{}, fmt.Errorf("to_amount requires a transfer: %w", apperr.ErrValidation)
 	}
+	if req.ExchangeRate != nil {
+		existing.ExchangeRate = req.ExchangeRate
+	}
 	if req.DefaultCurrency != nil {
 		existing.DefaultCurrency = req.DefaultCurrency
 	}
@@ -357,18 +392,22 @@ func (s *TransactionService) Update(ctx context.Context, userID, id string, req 
 		}
 	}
 
+	return existing, nil
+}
+
+func (s *TransactionService) writeUpdate(ctx context.Context, userID string, existing model.Transaction, tags []string) (model.Transaction, error) {
 	tx, err := s.repo.Update(ctx, existing)
 	if err != nil {
 		return model.Transaction{}, err
 	}
 
-	if req.Tags != nil {
-		tx.Tags, err = s.tags.UpsertForTransaction(ctx, id, userID, req.Tags)
+	if tags != nil {
+		tx.Tags, err = s.tags.UpsertForTransaction(ctx, tx.ID, userID, tags)
 		if err != nil {
 			return model.Transaction{}, err
 		}
 	} else {
-		tx.Tags, err = s.tags.ListForTransaction(ctx, id)
+		tx.Tags, err = s.tags.ListForTransaction(ctx, tx.ID)
 		if err != nil {
 			return model.Transaction{}, err
 		}
