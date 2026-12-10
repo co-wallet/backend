@@ -1,0 +1,47 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Backend checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: go.sum
+      - name: Run unit and integration tests
+        run: make test
+        env:
+          BALANCE_TEST_DATABASE_URL: postgres://postgres:ci-postgres@localhost:5432/postgres?sslmode=disable
+          CATALOG_TEST_DATABASE_URL: postgres://postgres:ci-postgres@localhost:5432/postgres?sslmode=disable
+          MONEFY_TEST_DATABASE_URL: postgres://postgres:ci-postgres@localhost:5432/postgres?sslmode=disable
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.11.4
+          args: ./...
+      - name: Build
+        run: make build
