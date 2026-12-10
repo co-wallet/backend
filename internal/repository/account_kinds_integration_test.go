@@ -105,23 +105,30 @@ func TestAccountKindsMigrationPreservesHistory(t *testing.T) {
 	for _, kind := range []model.AccountKind{model.AccountKindSpending, model.AccountKindDeposit, model.AccountKindInvestment} {
 		a, err := repo.Create(ctx, model.Account{OwnerID: f.user, Name: string(kind), Kind: kind, AccessMode: model.AccountAccessModePersonal, Currency: "USD", InitialBalance: 123.4567, InitialBalanceDate: time.Now()})
 		require.NoError(t, err)
-		_, err = repository.NewTransactionRepository(f.pool).Create(ctx, model.Transaction{AccountID: a.ID, Type: model.TransactionTypeIncome, Amount: 12.3456, Currency: "USD", Date: time.Now(), CreatedBy: f.user, Shares: []model.TransactionShare{{UserID: f.user, Amount: 12.3456}}})
+		// Seed the v21 schema without using a repository that expects newer columns.
+		var transactionID string
+		err = f.pool.QueryRow(ctx, `INSERT INTO transactions (account_id, type, amount, currency, date, created_by)
+			VALUES ($1, 'income', 12.3456, 'USD', CURRENT_DATE, $2) RETURNING id`, a.ID, f.user).Scan(&transactionID)
+		require.NoError(t, err)
+		_, err = f.pool.Exec(ctx, `INSERT INTO transaction_shares (transaction_id, user_id, amount) VALUES ($1, $2, 12.3456)`, transactionID, f.user)
 		require.NoError(t, err)
 		// Read individual records: the current list query requires later order migrations.
 		stored, err := repo.GetByID(ctx, a.ID)
 		require.NoError(t, err)
 		before = append(before, stored)
 	}
-	// Owners are listed even without membership; inspect all stored records as well.
+	// Compare rows across the account-kind migration, before applying unrelated schema changes.
 	var historyBefore, historyAfter string
 	snapshot := `SELECT json_build_object('accounts',(SELECT json_agg(a ORDER BY id) FROM accounts a),'transactions',(SELECT json_agg(t ORDER BY id) FROM transactions t),'shares',(SELECT json_agg(s ORDER BY id) FROM transaction_shares s))::text`
 	require.NoError(t, f.pool.QueryRow(ctx, snapshot).Scan(&historyBefore))
+	require.NoError(t, goose.UpTo(d, "../../migrations", 22))
+	require.NoError(t, f.pool.QueryRow(ctx, snapshot).Scan(&historyAfter))
+	require.Equal(t, historyBefore, historyAfter)
+
 	require.NoError(t, goose.Up(d, "../../migrations"))
 	after, err := repo.ListByUser(ctx, f.user)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	require.NoError(t, f.pool.QueryRow(ctx, snapshot).Scan(&historyAfter))
-	require.Equal(t, historyBefore, historyAfter)
 	require.NoError(t, goose.DownTo(d, "../../migrations", 21))
 	require.NoError(t, goose.Up(d, "../../migrations"))
 	_, err = repo.Create(ctx, model.Account{OwnerID: f.user, Name: "New", Kind: model.AccountKindSavingsAccount, AccessMode: model.AccountAccessModePersonal, Currency: "USD", InitialBalanceDate: time.Now()})
