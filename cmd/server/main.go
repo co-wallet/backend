@@ -88,6 +88,7 @@ func main() {
 		}
 	}()
 	importSvc := service.NewImportService(pool, repository.NewImportRepository(pool), previewStore)
+	mcpConnectionSvc := service.NewMCPConnectionService(repository.NewMCPConnectionRepository(pool))
 
 	userSvc := service.NewUserService(userRepo)
 	authSvc := service.NewAuthService(userRepo, cfg.JWTSecret)
@@ -115,7 +116,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      newRouter(authSvc, userSvc, accountSvc, categorySvc, transactionSvc, tagSvc, analyticsSvc, currencySvc, adminSvc, inviteSvc, accountRepo, importSvc),
+		Handler:      newRouter(authSvc, userSvc, accountSvc, categorySvc, transactionSvc, tagSvc, analyticsSvc, currencySvc, adminSvc, inviteSvc, accountRepo, importSvc, mcpConnectionSvc),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
