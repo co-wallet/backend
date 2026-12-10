@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
@@ -26,7 +27,8 @@ import (
 	"github.com/co-wallet/backend/internal/service"
 )
 
-func TestMCPConnectionLifecycle(t *testing.T) {
+func newMCPTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("BALANCE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("BALANCE_TEST_DATABASE_URL is not set")
@@ -34,29 +36,40 @@ func TestMCPConnectionLifecycle(t *testing.T) {
 	ctx := t.Context()
 	admin, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	schema := pgx.Identifier{"mcp_test_" + uuid.NewString()}.Sanitize()
 	_, err = admin.Exec(ctx, "CREATE SCHEMA "+schema)
 	require.NoError(t, err)
-	defer func() {
-		_, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	t.Cleanup(func() {
+		_, err := admin.Exec(context.WithoutCancel(ctx), "DROP SCHEMA "+schema+" CASCADE")
 		require.NoError(t, err)
-	}()
+	})
 	cfg, err := pgxpool.ParseConfig(dsn)
 	require.NoError(t, err)
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	sqlDB := stdlib.OpenDB(*cfg.ConnConfig)
 	defer func() { require.NoError(t, sqlDB.Close()) }()
 	require.NoError(t, goose.SetDialect("postgres"))
 	require.NoError(t, goose.Up(sqlDB, "../../migrations"))
+	return pool
+}
 
-	ownerID, otherID := uuid.NewString(), uuid.NewString()
-	_, err = pool.Exec(ctx, `INSERT INTO users(id, username, email, password_hash, is_admin)
+func seedMCPTestUsers(t *testing.T, pool *pgxpool.Pool) (ownerID, otherID string) {
+	t.Helper()
+	ownerID, otherID = uuid.NewString(), uuid.NewString()
+	_, err := pool.Exec(t.Context(), `INSERT INTO users(id, username, email, password_hash, is_admin)
 		VALUES ($1, 'owner', 'owner@test', 'unused', true), ($2, 'other', 'other@test', 'unused', false)`, ownerID, otherID)
 	require.NoError(t, err)
+	return ownerID, otherID
+}
+
+func TestMCPConnectionLifecycle(t *testing.T) {
+	pool := newMCPTestPool(t)
+	ctx := t.Context()
+	ownerID, otherID := seedMCPTestUsers(t, pool)
 
 	users := repository.NewUserRepository(pool)
 	auth := service.NewAuthService(users, "test-signing-key")
