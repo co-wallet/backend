@@ -9,7 +9,7 @@ import (
 )
 
 func TestMonefyRequiresAuthentication(t *testing.T) {
-	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	for _, path := range []string{"/api/imports/monefy/availability", "/api/imports/monefy/preview", "/api/imports/monefy/id/options", "/api/imports/monefy/id/confirm"} {
 		method := "POST"
 		if path == "/api/imports/monefy/availability" {
@@ -22,7 +22,7 @@ func TestMonefyRequiresAuthentication(t *testing.T) {
 }
 
 func TestMCPConnectionsRequireWebSession(t *testing.T) {
-	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
 		path := "/api/users/me/mcp-connections"
 		if method == http.MethodDelete {
@@ -35,7 +35,7 @@ func TestMCPConnectionsRequireWebSession(t *testing.T) {
 }
 
 func TestMCPRequiresConnection(t *testing.T) {
-	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := newRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, "/api/mcp", nil))

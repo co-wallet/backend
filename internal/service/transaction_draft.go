@@ -1,0 +1,375 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/co-wallet/backend/internal/apperr"
+	"github.com/co-wallet/backend/internal/db"
+	"github.com/co-wallet/backend/internal/model"
+	"github.com/co-wallet/backend/internal/repository"
+)
+
+const (
+	maxDraftProposals = 100
+	draftPageSize     = 50
+)
+
+type DraftProposalConflict struct {
+	ProposalID string
+	Reason     model.DraftConflictReason
+}
+
+type DraftConfirmationConflict struct {
+	Proposals []DraftProposalConflict
+}
+
+func (*DraftConfirmationConflict) Error() string { return "selected proposals cannot be applied" }
+func (*DraftConfirmationConflict) Unwrap() error { return apperr.ErrConflict }
+
+type TransactionDraftService struct {
+	pool    *pgxpool.Pool
+	drafts  *repository.TransactionDraftRepository
+	txRepo  *repository.TransactionRepository
+	account *repository.AccountRepository
+	tag     *repository.TagRepository
+}
+
+func NewTransactionDraftService(pool *pgxpool.Pool, transactions *repository.TransactionRepository, accounts *repository.AccountRepository, tags *repository.TagRepository) *TransactionDraftService {
+	return &TransactionDraftService{pool: pool, drafts: repository.NewTransactionDraftRepository(pool), txRepo: transactions, account: accounts, tag: tags}
+}
+
+type draftWork struct {
+	repo *repository.TransactionDraftRepository
+	tx   *TransactionService
+}
+
+func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork) (model.DraftPackage, error)) (model.DraftPackage, error) {
+	var result model.DraftPackage
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		result, err = fn(draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag)})
+		return err
+	})
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	return result, nil
+}
+
+func (s *TransactionDraftService) Create(ctx context.Context, userID, source string, diagnostics json.RawMessage, inputs []model.DraftProposalInput) (model.DraftPackage, error) {
+	source = strings.TrimSpace(source)
+	if source == "" || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
+		return model.DraftPackage{}, fmt.Errorf("invalid package source: %w", apperr.ErrValidation)
+	}
+	if len(inputs) == 0 || len(inputs) > maxDraftProposals || !validDraftDiagnostics(diagnostics) {
+		return model.DraftPackage{}, fmt.Errorf("invalid proposals or diagnostics: %w", apperr.ErrValidation)
+	}
+	draft := model.DraftPackage{
+		DraftPackageSummary: model.DraftPackageSummary{AuthorID: userID, Source: source},
+		Diagnostics:         diagnostics,
+		Proposals:           make([]model.DraftProposal, len(inputs)),
+	}
+	targets := make(map[string]bool)
+	for i, input := range inputs {
+		kind := "create"
+		switch {
+		case input.Create != nil && input.Update == nil && input.TransactionID == "" && input.ExpectedRevision == nil:
+		case input.Update != nil && input.Create == nil:
+			kind = "update"
+			id, err := uuid.Parse(input.TransactionID)
+			if err != nil || (input.ExpectedRevision != nil && *input.ExpectedRevision < 1) || targets[id.String()] {
+				return model.DraftPackage{}, fmt.Errorf("invalid or duplicate transaction target: %w", apperr.ErrValidation)
+			}
+			input.TransactionID = id.String()
+			targets[input.TransactionID] = true
+		default:
+			return model.DraftPackage{}, fmt.Errorf("each proposal must create or update one transaction: %w", apperr.ErrValidation)
+		}
+		if !validDraftDiagnostics(input.Diagnostics) {
+			return model.DraftPackage{}, fmt.Errorf("invalid proposal diagnostics: %w", apperr.ErrValidation)
+		}
+		draft.Proposals[i] = model.DraftProposal{ID: uuid.NewString(), Status: model.DraftPending, Kind: kind, Change: input}
+	}
+
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+		for _, i := range draftPreparationOrder(draft.Proposals, nil) {
+			p := &draft.Proposals[i]
+			if err := w.prepare(ctx, userID, p); err != nil {
+				return model.DraftPackage{}, fmt.Errorf("proposal %d: %w", i+1, err)
+			}
+		}
+		return w.repo.Create(ctx, draft)
+	})
+}
+
+func (s *TransactionDraftService) List(ctx context.Context, userID string, page int) ([]model.DraftPackageSummary, error) {
+	if page < 1 || page > 10000 {
+		return nil, fmt.Errorf("invalid page: %w", apperr.ErrValidation)
+	}
+	return s.drafts.List(ctx, userID, draftPageSize, (page-1)*draftPageSize)
+}
+
+func (s *TransactionDraftService) Get(ctx context.Context, userID, id string) (model.DraftPackage, error) {
+	packageID, err := uuid.Parse(id)
+	if err != nil {
+		return model.DraftPackage{}, apperr.ErrNotFound
+	}
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+		draft, err := w.repo.Get(ctx, userID, packageID.String(), false)
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		return w.visible(ctx, draft)
+	})
+}
+
+func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, proposalID string, edit model.DraftProposalEdit) (model.DraftPackage, error) {
+	packageID, err := uuid.Parse(id)
+	if err != nil {
+		return model.DraftPackage{}, apperr.ErrNotFound
+	}
+	pid, err := uuid.Parse(proposalID)
+	if err != nil {
+		return model.DraftPackage{}, apperr.ErrNotFound
+	}
+	if edit.Version < 1 || !validDraftDiagnostics(edit.Diagnostics) ||
+		(edit.Create == nil && edit.Update == nil && edit.Diagnostics == nil && edit.Excluded == nil) {
+		return model.DraftPackage{}, fmt.Errorf("invalid proposal edit: %w", apperr.ErrValidation)
+	}
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+		draft, err := w.repo.Get(ctx, userID, packageID.String(), true)
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		if draft.AppliedAt != nil || draft.Version != edit.Version {
+			return model.DraftPackage{}, fmt.Errorf("package is finalized or has changed: %w", apperr.ErrConflict)
+		}
+		i := slices.IndexFunc(draft.Proposals, func(p model.DraftProposal) bool { return p.ID == pid.String() })
+		if i < 0 {
+			return model.DraftPackage{}, apperr.ErrNotFound
+		}
+		p := &draft.Proposals[i]
+		if (edit.Create != nil && p.Kind != "create") || (edit.Update != nil && p.Kind != "update") {
+			return model.DraftPackage{}, fmt.Errorf("proposal kind cannot change: %w", apperr.ErrValidation)
+		}
+		actionOnlyExcludes := edit.Excluded != nil && *edit.Excluded && edit.Create == nil && edit.Update == nil && edit.Diagnostics == nil
+		if !actionOnlyExcludes {
+			if err := w.requireSnapshotAccess(ctx, userID, *p); err != nil {
+				return model.DraftPackage{}, err
+			}
+			if edit.Create != nil {
+				p.Change.Create = edit.Create
+			}
+			if edit.Update != nil {
+				p.Change.Update = edit.Update
+			}
+			if edit.Diagnostics != nil {
+				p.Change.Diagnostics = edit.Diagnostics
+			}
+			if err := w.prepare(ctx, userID, p); err != nil {
+				return model.DraftPackage{}, err
+			}
+		}
+		if edit.Excluded != nil {
+			p.Status = model.DraftPending
+			if *edit.Excluded {
+				p.Status = model.DraftExcluded
+			}
+		}
+		draft, err = w.repo.Save(ctx, draft, false)
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		return w.visible(ctx, draft)
+	})
+}
+
+func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string, version int64, proposalIDs []string) (model.DraftPackage, error) {
+	packageID, err := uuid.Parse(id)
+	if err != nil {
+		return model.DraftPackage{}, apperr.ErrNotFound
+	}
+	selected, err := draftSelection(version, proposalIDs)
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+		draft, err := w.repo.Get(ctx, userID, packageID.String(), true)
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		if draft.AppliedAt != nil {
+			for _, p := range draft.Proposals {
+				if selected[p.ID] != (p.Status == model.DraftApplied) {
+					return model.DraftPackage{}, fmt.Errorf("package already confirmed with a different selection: %w", apperr.ErrConflict)
+				}
+			}
+			if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
+				return model.DraftPackage{}, err
+			}
+			return w.visible(ctx, draft)
+		}
+		if draft.Version != version {
+			return model.DraftPackage{}, fmt.Errorf("package has changed: %w", apperr.ErrConflict)
+		}
+		if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
+			return model.DraftPackage{}, err
+		}
+		order := draftPreparationOrder(draft.Proposals, selected)
+		conflict := &DraftConfirmationConflict{}
+		for _, i := range order {
+			p := &draft.Proposals[i]
+			reason := model.DraftNotPending
+			if p.Status == model.DraftPending {
+				err := w.requireSnapshotAccess(ctx, userID, *p)
+				if err == nil {
+					err = w.prepare(ctx, userID, p)
+				}
+				if err == nil {
+					continue
+				}
+				reason = draftConflictReason(err)
+				if reason == "" {
+					return model.DraftPackage{}, err
+				}
+			}
+			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, reason})
+		}
+		if len(conflict.Proposals) > 0 {
+			return model.DraftPackage{}, conflict
+		}
+		for _, i := range order {
+			p := &draft.Proposals[i]
+			var applied model.Transaction
+			var err error
+			if p.Change.Create != nil {
+				applied, err = w.tx.writeCreate(ctx, userID, *p.After, draftTagNames(p.After.Tags))
+			} else {
+				tags := p.Change.Update.Tags
+				if tags != nil {
+					tags = draftTagNames(p.After.Tags)
+				}
+				applied, err = w.tx.writeUpdate(ctx, userID, *p.After, tags)
+			}
+			if err != nil {
+				return model.DraftPackage{}, err
+			}
+			p.AppliedTransactionID, p.Status, p.After = applied.ID, model.DraftApplied, &applied
+		}
+		for i := range draft.Proposals {
+			if draft.Proposals[i].Status == model.DraftPending {
+				draft.Proposals[i].Status = model.DraftSkipped
+			}
+		}
+		draft, err = w.repo.Save(ctx, draft, true)
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		return w.visible(ctx, draft)
+	})
+}
+
+func draftSelection(version int64, ids []string) (map[string]bool, error) {
+	if version < 1 || len(ids) == 0 || len(ids) > maxDraftProposals {
+		return nil, fmt.Errorf("version and selected proposals are required: %w", apperr.ErrValidation)
+	}
+	selected := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id, err := uuid.Parse(raw)
+		if err != nil || selected[id.String()] {
+			return nil, fmt.Errorf("invalid or duplicate proposal ID: %w", apperr.ErrValidation)
+		}
+		selected[id.String()] = true
+	}
+	return selected, nil
+}
+
+func validateSelectedIDs(proposals []model.DraftProposal, selected map[string]bool) error {
+	count := 0
+	for _, p := range proposals {
+		if selected[p.ID] {
+			count++
+		}
+	}
+	if count != len(selected) {
+		return fmt.Errorf("proposal is not part of this package: %w", apperr.ErrValidation)
+	}
+	return nil
+}
+
+// All batches acquire locks on existing transactions in the same order.
+func draftPreparationOrder(proposals []model.DraftProposal, selected map[string]bool) []int {
+	order := make([]int, 0, len(proposals))
+	for i, p := range proposals {
+		if selected == nil || selected[p.ID] {
+			order = append(order, i)
+		}
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		return strings.Compare(proposals[i].Change.TransactionID, proposals[j].Change.TransactionID)
+	})
+	return order
+}
+
+func draftConflictReason(err error) model.DraftConflictReason {
+	switch {
+	case errors.Is(err, apperr.ErrForbidden):
+		return model.DraftAccessChanged
+	case errors.Is(err, apperr.ErrConflict), errors.Is(err, apperr.ErrNotFound):
+		return model.DraftStale
+	case errors.Is(err, apperr.ErrValidation):
+		return model.DraftInvalid
+	default:
+		return ""
+	}
+}
+
+func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
+	accessLost := false
+	for i := range draft.Proposals {
+		p := &draft.Proposals[i]
+		err := w.requireSnapshotAccess(ctx, draft.AuthorID, *p)
+		if errors.Is(err, apperr.ErrForbidden) {
+			p.Before, p.After, p.AppliedTransactionID, p.Change = nil, nil, "", model.DraftProposalInput{}
+			p.Conflict = model.DraftAccessChanged
+			accessLost = true
+			if p.Status == model.DraftPending {
+				p.Status = model.DraftConflict
+			}
+			continue
+		}
+		if err != nil {
+			return model.DraftPackage{}, err
+		}
+		if p.Status == model.DraftPending && p.Change.ExpectedRevision != nil {
+			revision, err := w.repo.TransactionRevision(ctx, p.Change.TransactionID)
+			if err != nil && !errors.Is(err, apperr.ErrNotFound) {
+				return model.DraftPackage{}, err
+			}
+			if revision != *p.Change.ExpectedRevision {
+				p.Status, p.Conflict = model.DraftConflict, model.DraftStale
+			}
+		}
+	}
+	if accessLost {
+		draft.Diagnostics = nil
+		for i := range draft.Proposals {
+			draft.Proposals[i].Change.Diagnostics = nil
+		}
+	}
+	return draft, nil
+}
+
+func validDraftDiagnostics(raw json.RawMessage) bool {
+	return len(raw) == 0 || (len(raw) <= 64*1024 && json.Valid(raw))
+}
