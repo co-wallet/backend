@@ -188,10 +188,7 @@ func (r *AccountRepository) RemoveMember(ctx context.Context, accountID, userID 
 	return err
 }
 
-// ListBalancesByUser returns per-account balance breakdown for all accounts the user
-// owns or belongs to. Amounts are converted to displayCurrency using USD-pivot rates.
-func (r *AccountRepository) ListBalancesByUser(ctx context.Context, userID, displayCurrency string) (map[string]model.AccountBalance, error) {
-	q := fmt.Sprintf(`
+const accountBalanceCTEs = `
 		WITH per_account AS (
 		    SELECT
 		        a.id,
@@ -230,19 +227,27 @@ func (r *AccountRepository) ListBalancesByUser(ctx context.Context, userID, disp
 		               SELECT 1 FROM account_members am
 		               WHERE am.account_id = a.id AND am.user_id = $1))
 		    GROUP BY a.id
-		)
+		)`
+
+const accountTotalNative = "pa.total_native + COALESCE(ti.amount, 0)"
+
+// ListBalancesByUser returns per-account balance breakdown for all accounts the user
+// owns or belongs to. Amounts are converted to displayCurrency using USD-pivot rates.
+func (r *AccountRepository) ListBalancesByUser(ctx context.Context, userID, displayCurrency string) (map[string]model.AccountBalance, error) {
+	q := accountBalanceCTEs + fmt.Sprintf(`
 		SELECT
 		    pa.id,
 		    pa.balance_native + COALESCE(ti.amount, 0)
 		        * COALESCE((SELECT am_me.default_share FROM account_members am_me
 		                    WHERE am_me.account_id = pa.id AND am_me.user_id = $1), 1.0),
 		    %s AS balance_display,
-		    pa.total_native + COALESCE(ti.amount, 0),
+		    %s,
 		    %s AS total_display
 		FROM per_account pa
 		LEFT JOIN transfer_in ti ON ti.id = pa.id`,
 		convertExpr("pa.balance_native + COALESCE(ti.amount, 0) * COALESCE((SELECT am_me.default_share FROM account_members am_me WHERE am_me.account_id = pa.id AND am_me.user_id = $1), 1.0)", "pa.currency", 2),
-		convertExpr("pa.total_native + COALESCE(ti.amount, 0)", "pa.currency", 2),
+		accountTotalNative,
+		convertExpr(accountTotalNative, "pa.currency", 2),
 	)
 
 	rows, err := r.db.Query(ctx, q, userID, displayCurrency)

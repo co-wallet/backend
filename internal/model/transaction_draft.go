@@ -66,3 +66,18 @@ type DraftPackage struct {
 	Diagnostics json.RawMessage
 	Proposals   []DraftProposal
 }
+
+type DraftBalanceChange struct {
+	AccountID string
+	Date      time.Time
+	Amount    float64
+}
+
+type DraftBalanceProjection struct {
+	AccountID   string
+	AccountName string
+	Currency    string
+	Current     string
+	Change      string
+	Projected   string
+}

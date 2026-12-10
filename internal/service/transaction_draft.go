@@ -53,11 +53,15 @@ type draftWork struct {
 	tx   *TransactionService
 }
 
+func (s *TransactionDraftService) scoped(tx pgx.Tx) draftWork {
+	return draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag)}
+}
+
 func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork) (model.DraftPackage, error)) (model.DraftPackage, error) {
 	var result model.DraftPackage
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		result, err = fn(draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag)})
+		result, err = fn(s.scoped(tx))
 		return err
 	})
 	if err != nil {
@@ -219,34 +223,9 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 			}
 			return w.visible(ctx, draft)
 		}
-		if draft.Version != version {
-			return model.DraftPackage{}, fmt.Errorf("package has changed: %w", apperr.ErrConflict)
-		}
-		if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
+		order, err := w.prepareSelection(ctx, draft, version, selected)
+		if err != nil {
 			return model.DraftPackage{}, err
-		}
-		order := draftPreparationOrder(draft.Proposals, selected)
-		conflict := &DraftConfirmationConflict{}
-		for _, i := range order {
-			p := &draft.Proposals[i]
-			reason := model.DraftNotPending
-			if p.Status == model.DraftPending {
-				err := w.requireSnapshotAccess(ctx, userID, *p)
-				if err == nil {
-					err = w.prepare(ctx, userID, p)
-				}
-				if err == nil {
-					continue
-				}
-				reason = draftConflictReason(err)
-				if reason == "" {
-					return model.DraftPackage{}, err
-				}
-			}
-			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, reason})
-		}
-		if len(conflict.Proposals) > 0 {
-			return model.DraftPackage{}, conflict
 		}
 		for _, i := range order {
 			p := &draft.Proposals[i]
@@ -277,6 +256,40 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 		}
 		return w.visible(ctx, draft)
 	})
+}
+
+func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackage, version int64, selected map[string]bool) ([]int, error) {
+	if draft.AppliedAt != nil || draft.Version != version {
+		return nil, fmt.Errorf("package is finalized or has changed: %w", apperr.ErrConflict)
+	}
+	if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
+		return nil, err
+	}
+	order := draftPreparationOrder(draft.Proposals, selected)
+	conflict := &DraftConfirmationConflict{}
+	for _, i := range order {
+		p := &draft.Proposals[i]
+		if p.Status != model.DraftPending {
+			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, model.DraftNotPending})
+			continue
+		}
+		err := w.requireSnapshotAccess(ctx, draft.AuthorID, *p)
+		if err == nil {
+			err = w.prepare(ctx, draft.AuthorID, p)
+		}
+		if err == nil {
+			continue
+		}
+		reason := draftConflictReason(err)
+		if reason == "" {
+			return nil, err
+		}
+		conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, reason})
+	}
+	if len(conflict.Proposals) > 0 {
+		return nil, conflict
+	}
+	return order, nil
 }
 
 func draftSelection(version int64, ids []string) (map[string]bool, error) {
