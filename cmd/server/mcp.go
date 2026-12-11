@@ -10,9 +10,9 @@ import (
 	"github.com/co-wallet/backend/internal/service"
 )
 
-func newWalletMCP(pool *pgxpool.Pool, appURL string, accounts *service.AccountService, categories *service.CategoryService, drafts *service.TransactionDraftService) http.Handler {
+func newWalletMCP(pool *pgxpool.Pool, appURL string, accounts *service.AccountService, categories *service.CategoryService, drafts *service.TransactionDraftService, transactions *service.TransactionService) http.Handler {
 	return mcphandler.New(mcphandler.Services{
-		Accounts: accounts, Categories: categories, Drafts: drafts,
+		Accounts: accounts, Categories: categories, Drafts: drafts, History: transactions,
 		Summaries: service.NewExpenseSummaryService(repository.NewAnalyticsRepository(pool),
 			repository.NewAccountRepository(pool), repository.NewUserRepository(pool)),
 		Costs: service.NewExpenseCostService(repository.NewTransactionRepository(pool)).WithVisibleEvidence(),

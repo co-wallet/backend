@@ -115,7 +115,7 @@ func main() {
 
 	currencySvc.StartRateFetcher(ctx)
 
-	mcpHandler := newWalletMCP(pool, cfg.AppURL, accountSvc, categorySvc, transactionDraftSvc)
+	mcpHandler := newWalletMCP(pool, cfg.AppURL, accountSvc, categorySvc, transactionDraftSvc, transactionSvc)
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      newRouter(authSvc, userSvc, accountSvc, categorySvc, transactionSvc, tagSvc, analyticsSvc, currencySvc, adminSvc, inviteSvc, accountRepo, importSvc, mcpConnectionSvc, transactionDraftSvc, mcpHandler),

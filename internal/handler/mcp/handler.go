@@ -43,6 +43,7 @@ type Services struct {
 	Summaries  summaryReader
 	Costs      costReader
 	Drafts     draftPreparer
+	History    transactionReader
 }
 
 func New(services Services, appURL string) http.Handler {
@@ -53,6 +54,7 @@ func New(services Services, appURL string) http.Handler {
 	registerAccountTools(server, services.Accounts)
 	registerCategoryTools(server, services.Categories)
 	registerSummaryTool(server, services.Summaries)
+	registerTransactionTools(server, services.History)
 	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
 	registerBankImportTool(server, services.Drafts, links)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {

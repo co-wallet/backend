@@ -29,6 +29,7 @@ type Transaction struct {
 	DefaultCurrency       *string
 	DefaultCurrencyAmount *float64
 	CategoryID            *string
+	CategoryName          *string
 	Description           *string
 	Date                  time.Time
 	CreatedBy             string
@@ -92,6 +93,7 @@ type TransactionFilter struct {
 	TagMode         string // "or" (default) or "and"
 	WithoutCategory bool
 	WithoutTags     bool
+	Search          string
 	DateFrom        *time.Time
 	DateTo          *time.Time
 	Page            int

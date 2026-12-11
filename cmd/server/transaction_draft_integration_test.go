@@ -86,10 +86,11 @@ func newDraftTestFixture(t *testing.T) draftTestFixture {
 	require.NoError(t, err)
 	drafts := service.NewTransactionDraftService(pool, txRepo, accounts, tags)
 	accountSvc := service.NewAccountService(pool, accounts, users)
+	transactions := service.NewTransactionService(pool, txRepo, accounts, tags)
 	mcpHandler := newWalletMCP(pool, "https://wallet.example/", accountSvc,
-		service.NewCategoryService(repository.NewCategoryRepository(pool)), drafts)
+		service.NewCategoryService(repository.NewCategoryRepository(pool)), drafts, transactions)
 	router := newRouter(auth, service.NewUserService(users), accountSvc, nil,
-		service.NewTransactionService(pool, txRepo, accounts, tags), nil, nil, nil, nil, nil, accounts, nil,
+		transactions, nil, nil, nil, nil, nil, accounts, nil,
 		connections, drafts, mcpHandler)
 	return draftTestFixture{pool, accounts, router, owner, other, ownerTokens.AccessToken, otherTokens.AccessToken, shared, personal, mcpToken}
 }

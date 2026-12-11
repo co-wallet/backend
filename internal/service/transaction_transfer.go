@@ -31,6 +31,7 @@ func transferView(tx model.Transaction) model.Transaction {
 	tx.Shares = nil
 	tx.Tags = nil
 	tx.CategoryID = nil
+	tx.CategoryName = nil
 	tx.DefaultCurrency = nil
 	tx.DefaultCurrencyAmount = nil
 	tx.ExchangeRate = nil
