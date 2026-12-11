@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,15 +33,17 @@ type AccountRepoForTx interface {
 }
 
 type TransactionService struct {
-	withTx       func(context.Context, func(*TransactionService) error) error
-	getForUpdate func(context.Context, string) (model.Transaction, error)
-	repo         TransactionRepo
-	accounts     AccountRepoForTx
-	tags         TagRepo
+	withTx          func(context.Context, func(*TransactionService) error) error
+	getForUpdate    func(context.Context, string) (model.Transaction, error)
+	repo            TransactionRepo
+	accounts        AccountRepoForTx
+	tags            TagRepo
+	expenseCosts    *ExpenseCostService
+	lockExpenseCost func(context.Context, time.Time, float64) (time.Time, float64, error)
 }
 
 func NewTransactionService(pool *pgxpool.Pool, repo *repository.TransactionRepository, accounts *repository.AccountRepository, tags *repository.TagRepository) *TransactionService {
-	return &TransactionService{repo: repo, accounts: accounts, tags: tags, withTx: func(ctx context.Context, fn func(*TransactionService) error) error {
+	return &TransactionService{repo: repo, accounts: accounts, tags: tags, expenseCosts: NewExpenseCostService(repo).WithVisibleEvidence(), withTx: func(ctx context.Context, fn func(*TransactionService) error) error {
 		return db.WithTx(ctx, pool, func(tx pgx.Tx) error {
 			return fn(transactionServiceInTx(tx, repo, accounts, tags))
 		})
@@ -49,7 +52,10 @@ func NewTransactionService(pool *pgxpool.Pool, repo *repository.TransactionRepos
 
 func transactionServiceInTx(tx pgx.Tx, repo *repository.TransactionRepository, accounts *repository.AccountRepository, tags *repository.TagRepository) *TransactionService {
 	scoped := repo.WithTx(tx)
-	return &TransactionService{repo: scoped, getForUpdate: scoped.GetForUpdate, accounts: accounts.WithTx(tx), tags: tags.WithTx(tx)}
+	return &TransactionService{
+		repo: scoped, getForUpdate: scoped.GetForUpdate, accounts: accounts.WithTx(tx), tags: tags.WithTx(tx),
+		expenseCosts: NewExpenseCostService(scoped).WithVisibleEvidence(), lockExpenseCost: scoped.LockExpenseCostCreate,
+	}
 }
 
 func (s *TransactionService) Create(ctx context.Context, userID string, req model.CreateTransactionReq) (model.Transaction, error) {
@@ -65,6 +71,9 @@ func (s *TransactionService) Create(ctx context.Context, userID string, req mode
 
 	tx, err := s.prepareCreate(ctx, userID, req)
 	if err != nil {
+		return model.Transaction{}, err
+	}
+	if err := s.priceExpenseOnCreate(ctx, &tx); err != nil {
 		return model.Transaction{}, err
 	}
 	return s.writeCreate(ctx, userID, tx, req.Tags)

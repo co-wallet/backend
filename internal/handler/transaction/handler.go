@@ -11,6 +11,7 @@ import (
 
 type transactionService interface {
 	Create(ctx context.Context, userID string, req model.CreateTransactionReq) (model.Transaction, error)
+	PreviewExpenseCost(ctx context.Context, userID string, input model.ExpenseCostPreview) (model.ExpenseCost, error)
 	GetByID(ctx context.Context, userID, id string) (model.Transaction, error)
 	List(ctx context.Context, userID string, f model.TransactionFilter) ([]model.Transaction, error)
 	Update(ctx context.Context, userID, id string, req model.UpdateTransactionReq) (model.Transaction, error)

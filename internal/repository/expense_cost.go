@@ -4,12 +4,50 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/co-wallet/backend/internal/apperr"
+	"github.com/co-wallet/backend/internal/db"
 	"github.com/co-wallet/backend/internal/model"
 )
+
+type expenseCostLockMode string
+
+const (
+	expenseCostReadLock  expenseCostLockMode = "SHARE"
+	expenseCostWriteLock expenseCostLockMode = "EXCLUSIVE"
+)
+
+// LockExpenseCostCreate serializes automatic creates before protecting the
+// history against all writers, including imports and backdated changes.
+// Called only by the ordinary create path inside its write transaction.
+func (r *TransactionRepository) LockExpenseCostCreate(ctx context.Context, date time.Time, amount float64) (time.Time, float64, error) {
+	if _, err := r.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('expense-cost-create:' || current_schema(), 0))`); err != nil {
+		return time.Time{}, 0, err
+	}
+	if err := lockExpenseCostHistory(ctx, r.db, expenseCostWriteLock); err != nil {
+		return time.Time{}, 0, err
+	}
+	// Preview places the new expense last on its date. now() would instead
+	// order concurrent creates by transaction start, not by lock acquisition.
+	var createdAt time.Time
+	var storedAmount float64
+	err := r.db.QueryRow(ctx, `SELECT GREATEST(clock_timestamp(), max(created_at) + interval '1 microsecond'), $2::numeric(15,4)::float8
+		FROM transactions WHERE date = $1`, date, amount).Scan(&createdAt, &storedAmount)
+	return createdAt, storedAmount, err
+}
+
+func lockExpenseCostHistory(ctx context.Context, conn db.DBTX, mode expenseCostLockMode) error {
+	_, err := conn.Exec(ctx, `LOCK TABLE accounts, account_members, categories, transaction_shares, transactions, users IN `+string(mode)+` MODE NOWAIT`)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return fmt.Errorf("expense cost history is being updated: %w", apperr.ErrConflict)
+	}
+	return err
+}
 
 // ReadExpenseCostHistory uses one statement so rights, transaction revisions,
 // opening balances and shares always come from the same PostgreSQL snapshot.

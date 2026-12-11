@@ -112,7 +112,7 @@ func (s *ExpenseCostService) Preview(ctx context.Context, userID string, input m
 		return model.ExpenseCost{}, err
 	}
 	date := calendarDate(input.Date)
-	if date.IsZero() || !positiveTransferAmount(input.Amount) || input.Amount > 99999999999.9999 || moneyFloat(moneyRat(input.Amount)) != input.Amount {
+	if date.IsZero() || !validExpensePreviewAmount(input.Amount) {
 		return model.ExpenseCost{}, fmt.Errorf("expense preview requires a calendar date and a positive amount with up to four decimal places: %w", apperr.ErrValidation)
 	}
 	scope := model.ExpenseCostScope{PreviewAccountID: &ids[0], PreviewDate: &date}
@@ -131,7 +131,14 @@ func (s *ExpenseCostService) Preview(ctx context.Context, userID string, input m
 	if err != nil {
 		return model.ExpenseCost{}, err
 	}
+	if s.requireVisibleEvidence {
+		redactExpenseCostReport(results, history.Events)
+	}
 	return results[0], nil
+}
+
+func validExpensePreviewAmount(amount float64) bool {
+	return positiveTransferAmount(amount) && amount <= 99999999999.9999 && moneyFloat(moneyRat(amount)) == amount
 }
 
 func (s *ExpenseCostService) readCostHistory(ctx context.Context, userID string, scope model.ExpenseCostScope, inputFees []model.TransferRateSelection) (model.ExpenseCostHistory, *expenseCostLedger, error) {

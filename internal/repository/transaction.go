@@ -11,6 +11,7 @@ import (
 	"github.com/co-wallet/backend/internal/apperr"
 	"github.com/co-wallet/backend/internal/db"
 	"github.com/co-wallet/backend/internal/model"
+	"github.com/co-wallet/backend/internal/ptr"
 )
 
 type TransactionRepository struct {
@@ -42,16 +43,21 @@ func (r *TransactionRepository) Create(ctx context.Context, tx model.Transaction
 }
 
 func (r *TransactionRepository) createLocked(ctx context.Context, tx model.Transaction) (model.Transaction, error) {
+	createdAt := ptr.To(tx.CreatedAt)
+	if tx.CreatedAt.IsZero() {
+		createdAt = nil
+	}
 	err := r.db.QueryRow(ctx, `
 		INSERT INTO transactions
 		    (account_id, to_account_id, to_amount, type, amount, currency, exchange_rate,
 		     default_currency, default_currency_amount,
-		     category_id, description, date, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		     category_id, description, date, created_by, created_at, updated_at)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, inserted.at, inserted.at
+		FROM (SELECT COALESCE($14::timestamptz, now()) AS at) inserted
 		RETURNING id, created_at, updated_at, revision`,
 		tx.AccountID, tx.ToAccountID, tx.ToAmount, tx.Type, tx.Amount, tx.Currency, tx.ExchangeRate,
 		tx.DefaultCurrency, tx.DefaultCurrencyAmount,
-		tx.CategoryID, tx.Description, tx.Date, tx.CreatedBy,
+		tx.CategoryID, tx.Description, tx.Date, tx.CreatedBy, createdAt,
 	).Scan(&tx.ID, &tx.CreatedAt, &tx.UpdatedAt, &tx.Revision)
 	if err != nil {
 		return model.Transaction{}, err
