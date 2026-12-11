@@ -100,8 +100,8 @@ func TestMCPServer(t *testing.T) {
 		require.NotNil(t, tool.InputSchema)
 		require.NotNil(t, tool.OutputSchema)
 	}
-	require.Len(t, annotations, 6)
-	for _, name := range []string{toolName, categoriesTool, summaryTool, costTool} {
+	require.Len(t, annotations, 7)
+	for _, name := range []string{toolName, accountBalancesTool, categoriesTool, summaryTool, costTool} {
 		require.Contains(t, annotations, name)
 		require.True(t, annotations[name].ReadOnlyHint)
 	}

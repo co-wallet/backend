@@ -64,6 +64,12 @@ type AccountBalance struct {
 	TotalDisplay   float64 // all-member total in display currency
 }
 
+type AccountWithBalance struct {
+	Account         Account
+	Balance         AccountBalance
+	DisplayCurrency string
+}
+
 // Service-level DTOs
 
 type CreateAccountMemberReq struct {

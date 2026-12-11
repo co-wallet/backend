@@ -37,13 +37,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	for i, a := range accounts {
 		resp[i] = toAccountResponse(a)
 		if b, ok := balances[a.ID]; ok {
-			resp[i].Balance = &BalanceResponse{
-				Native:          b.BalanceNative,
-				Display:         b.BalanceDisplay,
-				TotalNative:     b.TotalNative,
-				TotalDisplay:    b.TotalDisplay,
-				DisplayCurrency: currency,
-			}
+			balance := NewBalanceResponse(b, currency)
+			resp[i].Balance = &balance
 		}
 	}
 	jsonResponse(w, resp, http.StatusOK)

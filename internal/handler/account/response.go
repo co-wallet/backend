@@ -7,11 +7,21 @@ import (
 )
 
 type BalanceResponse struct {
-	Native          float64 `json:"native"`
-	Display         float64 `json:"display"`
-	TotalNative     float64 `json:"totalNative"`
-	TotalDisplay    float64 `json:"totalDisplay"`
-	DisplayCurrency string  `json:"displayCurrency"`
+	Native          float64 `json:"native" jsonschema:"The connected user's share in the account currency."`
+	Display         float64 `json:"display" jsonschema:"The connected user's share in the display currency."`
+	TotalNative     float64 `json:"totalNative" jsonschema:"The whole account balance in the account currency."`
+	TotalDisplay    float64 `json:"totalDisplay" jsonschema:"The whole account balance in the display currency."`
+	DisplayCurrency string  `json:"displayCurrency" jsonschema:"The currency used for display and totalDisplay."`
+}
+
+func NewBalanceResponse(b model.AccountBalance, currency string) BalanceResponse {
+	return BalanceResponse{
+		Native:          b.BalanceNative,
+		Display:         b.BalanceDisplay,
+		TotalNative:     b.TotalNative,
+		TotalDisplay:    b.TotalDisplay,
+		DisplayCurrency: currency,
+	}
 }
 
 type AccountResponse struct {

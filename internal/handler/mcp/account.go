@@ -5,6 +5,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	accounthandler "github.com/co-wallet/backend/internal/handler/account"
 	"github.com/co-wallet/backend/internal/model"
 )
 
@@ -20,7 +21,24 @@ type listAccountsResult struct {
 	Accounts []account `json:"accounts"`
 }
 
-func registerAccountTools(server *mcp.Server, accounts accountLister) {
+type accountBalanceFilter struct {
+	Currency string `json:"currency,omitempty" jsonschema:"Three-letter display currency. Defaults to the connected user's base currency."`
+}
+
+type accountWithBalance struct {
+	account
+	Balance accounthandler.BalanceResponse `json:"balance"`
+}
+
+type accountBalancesResult struct {
+	Accounts []accountWithBalance `json:"accounts"`
+}
+
+func toAccount(a model.Account) account {
+	return account{ID: a.ID, Name: a.Name, Currency: a.Currency, AccessMode: a.AccessMode, Kind: a.Kind}
+}
+
+func registerAccountTools(server *mcp.Server, accounts accountReader) {
 	registerTool(server, &mcp.Tool{
 		Name:        "list_accounts",
 		Description: "List the co-wallet accounts currently owned by or shared with the connected user.",
@@ -32,7 +50,25 @@ func registerAccountTools(server *mcp.Server, accounts accountLister) {
 		}
 		result := listAccountsResult{Accounts: make([]account, len(visible))}
 		for i, a := range visible {
-			result.Accounts[i] = account{ID: a.ID, Name: a.Name, Currency: a.Currency, AccessMode: a.AccessMode, Kind: a.Kind}
+			result.Accounts[i] = toAccount(a)
+		}
+		return result, nil
+	})
+	registerTool(server, &mcp.Tool{
+		Name:        "get_account_balances",
+		Description: "Get current balances for the connected user's accessible co-wallet accounts, including the user's share and full balance of each shared account.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, userID string, input accountBalanceFilter) (accountBalancesResult, error) {
+		visible, err := accounts.ListWithBalances(ctx, userID, input.Currency)
+		if err != nil {
+			return accountBalancesResult{}, err
+		}
+		result := accountBalancesResult{Accounts: make([]accountWithBalance, len(visible))}
+		for i, a := range visible {
+			result.Accounts[i] = accountWithBalance{
+				account: toAccount(a.Account),
+				Balance: accounthandler.NewBalanceResponse(a.Balance, a.DisplayCurrency),
+			}
 		}
 		return result, nil
 	})

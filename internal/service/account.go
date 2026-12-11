@@ -36,6 +36,7 @@ type accountRepo interface {
 }
 
 type accountUserRepo interface {
+	GetByID(ctx context.Context, id string) (model.User, error)
 	GetByUsername(ctx context.Context, username string) (model.User, error)
 }
 
@@ -104,6 +105,35 @@ func (s *AccountService) ListBalancesByUser(ctx context.Context, userID, display
 	return s.accounts.ListBalancesByUser(ctx, userID, displayCurrency)
 }
 
+func (s *AccountService) ListWithBalances(ctx context.Context, userID, currency string) ([]model.AccountWithBalance, error) {
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+	if currency == "" {
+		user, err := s.users.GetByID(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("get balance display currency: %w", err)
+		}
+		currency = user.DefaultCurrency
+	}
+	if !validCurrencyCode(currency) {
+		return nil, fmt.Errorf("currency must be a 3-letter ISO code: %w", apperr.ErrValidation)
+	}
+	accounts, err := s.ListByUser(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts: %w", err)
+	}
+	balances, err := s.ListBalancesByUser(ctx, userID, currency)
+	if err != nil {
+		return nil, fmt.Errorf("list account balances: %w", err)
+	}
+	result := make([]model.AccountWithBalance, 0, len(accounts))
+	for _, account := range accounts {
+		if balance, visible := balances[account.ID]; visible {
+			result = append(result, model.AccountWithBalance{Account: account, Balance: balance, DisplayCurrency: currency})
+		}
+	}
+	return result, nil
+}
+
 func (s *AccountService) GetByID(ctx context.Context, accountID string) (model.Account, error) {
 	return s.accounts.GetByID(ctx, accountID)
 }
@@ -112,7 +142,7 @@ func (s *AccountService) CreateAccount(ctx context.Context, ownerID string, req 
 	if req.AccessMode == model.AccountAccessModeShared && req.AcceptTransfers {
 		return model.Account{}, fmt.Errorf("shared accounts accept transfers only from members: %w", apperr.ErrValidation)
 	}
-	members, err := creationMembers(ctx, s.users, ownerID, req)
+	members, err := creationMembers(ctx, s.users.GetByUsername, ownerID, req)
 	if err != nil {
 		return model.Account{}, err
 	}
@@ -206,7 +236,7 @@ func immutableAccountError() error {
 }
 
 // Resolve and validate the complete configuration before any database writes.
-func creationMembers(ctx context.Context, users accountUserRepo, ownerID string, req model.CreateAccountReq) ([]model.AccountMember, error) {
+func creationMembers(ctx context.Context, findUser func(context.Context, string) (model.User, error), ownerID string, req model.CreateAccountReq) ([]model.AccountMember, error) {
 	if !req.AccessMode.IsValid() {
 		return nil, fmt.Errorf("invalid account access mode: %w", apperr.ErrValidation)
 	}
@@ -229,7 +259,7 @@ func creationMembers(ctx context.Context, users accountUserRepo, ownerID string,
 		if username == "" {
 			return nil, fmt.Errorf("member username is required: %w", apperr.ErrValidation)
 		}
-		user, err := users.GetByUsername(ctx, username)
+		user, err := findUser(ctx, username)
 		if err != nil {
 			if errors.Is(err, apperr.ErrNotFound) {
 				return nil, fmt.Errorf("member %q not found: %w", username, apperr.ErrValidation)

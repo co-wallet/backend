@@ -46,6 +46,52 @@ func (s *AccountServiceSuite) SetupTest() {
 	}
 }
 
+func (s *AccountServiceSuite) TestListWithBalancesUsesVisibleBalancesInAccountOrder() {
+	first := model.Account{ID: "first"}
+	last := model.Account{ID: "last"}
+	firstBalance := model.AccountBalance{AccountID: first.ID, BalanceNative: 15, BalanceDisplay: 20}
+	lastBalance := model.AccountBalance{AccountID: last.ID}
+	gomock.InOrder(
+		s.users.EXPECT().GetByID(gomock.Any(), "member").Return(model.User{DefaultCurrency: "USD"}, nil),
+		s.repo.EXPECT().ListByUser(gomock.Any(), "member").Return([]model.Account{first, {ID: "removed"}, last}, nil),
+		s.repo.EXPECT().ListBalancesByUser(gomock.Any(), "member", "USD").Return(map[string]model.AccountBalance{
+			first.ID: firstBalance,
+			last.ID:  lastBalance,
+		}, nil),
+	)
+	got, err := s.svc.ListWithBalances(s.T().Context(), "member", "")
+	s.Require().NoError(err)
+	s.Equal([]model.AccountWithBalance{
+		{Account: first, Balance: firstBalance, DisplayCurrency: "USD"},
+		{Account: last, Balance: lastBalance, DisplayCurrency: "USD"},
+	}, got)
+}
+
+func (s *AccountServiceSuite) TestListWithBalancesRejectsInvalidCurrency() {
+	_, err := s.svc.ListWithBalances(s.T().Context(), "member", "12x")
+	s.ErrorIs(err, apperr.ErrValidation)
+}
+
+func (s *AccountServiceSuite) TestListWithBalancesPropagatesReadErrors() {
+	failure := errors.New("database offline")
+	s.Run("user", func() {
+		s.users.EXPECT().GetByID(gomock.Any(), "member").Return(model.User{}, failure)
+		_, err := s.svc.ListWithBalances(s.T().Context(), "member", "")
+		s.ErrorIs(err, failure)
+	})
+	s.Run("account catalog", func() {
+		s.repo.EXPECT().ListByUser(gomock.Any(), "member").Return(nil, failure)
+		_, err := s.svc.ListWithBalances(s.T().Context(), "member", "EUR")
+		s.ErrorIs(err, failure)
+	})
+	s.Run("balances", func() {
+		s.repo.EXPECT().ListByUser(gomock.Any(), "member").Return([]model.Account{{ID: "a"}}, nil)
+		s.repo.EXPECT().ListBalancesByUser(gomock.Any(), "member", "EUR").Return(nil, failure)
+		_, err := s.svc.ListWithBalances(s.T().Context(), "member", " eur ")
+		s.ErrorIs(err, failure)
+	})
+}
+
 func (s *AccountServiceSuite) TestSetOrder() {
 	ids := []string{"shared", "personal"}
 	gomock.InOrder(

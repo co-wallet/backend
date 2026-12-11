@@ -56,7 +56,7 @@ func prepareImportShares(ctx context.Context, repo importRepo, p *model.ImportPr
 		if !exists {
 			config = model.ImportAccountAccess{AccessMode: model.AccountAccessModePersonal}
 		}
-		members, err := creationMembers(ctx, repo, p.UserID, model.CreateAccountReq{AccessMode: config.AccessMode, Members: config.Members})
+		members, err := creationMembers(ctx, repo.GetByUsername, p.UserID, model.CreateAccountReq{AccessMode: config.AccessMode, Members: config.Members})
 		if err != nil {
 			if !errors.Is(err, apperr.ErrValidation) {
 				return err
