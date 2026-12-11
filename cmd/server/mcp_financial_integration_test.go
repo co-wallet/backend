@@ -342,9 +342,13 @@ func TestMCPFinancialExpenseCost(t *testing.T) {
 	rejectFinancialMCP(t, owner, summaryTool, period, "unavailable")
 	rejectFinancialMCP(t, other, costTool, map[string]string{"dateFrom": "2026-12-05"}, "YYYY-MM-DD")
 	rejectFinancialMCP(t, other, costTool, map[string]string{"userId": f.ownerID}, "userId")
-	rejectFinancialMCP(t, other, costTool, map[string]any{
-		"expenseIds": []string{f.completed}, "accountIds": []string{f.amd},
-	}, "select expense IDs or a period")
+	for _, mixed := range []map[string]any{
+		{"expenseIds": []string{f.completed}, "accountIds": []string{f.amd}},
+		{"expenseIds": []string{f.completed}, "timeZone": "Europe/Moscow"},
+		{"expenseIds": []string{f.completed}, "dateFrom": "2026-12-05", "dateTo": "2026-12-06"},
+	} {
+		rejectFinancialMCP(t, other, costTool, mixed, "select expense IDs or a period")
+	}
 	rejectFinancialMCP(t, other, prepareTool, map[string]any{}, "invalid")
 	rejectFinancialMCP(t, other, prepareTool, map[string]string{"dateFrom": "2026-12-05"}, "YYYY-MM-DD")
 
