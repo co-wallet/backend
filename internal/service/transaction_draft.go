@@ -78,7 +78,7 @@ func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork)
 
 func (s *TransactionDraftService) Create(ctx context.Context, userID, source string, diagnostics json.RawMessage, inputs []model.DraftProposalInput) (model.DraftPackage, error) {
 	source = strings.TrimSpace(source)
-	if source == "" || source == model.ExpenseCostDraftSource || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
+	if source == "" || source == model.ExpenseCostDraftSource || source == model.TransactionEditDraftSource || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
 		return model.DraftPackage{}, fmt.Errorf("invalid package source: %w", apperr.ErrValidation)
 	}
 	if len(inputs) == 0 || len(inputs) > maxDraftProposals || !validDraftDiagnostics(diagnostics) {

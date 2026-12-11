@@ -27,6 +27,13 @@ const (
 )
 
 const ExpenseCostDraftSource = "expense_cost_recalculation"
+const TransactionEditDraftSource = "transaction_edit"
+
+type TransactionEdit struct {
+	Description *string
+	CategoryID  *string
+	Amount      *float64
+}
 
 type DraftProposalInput struct {
 	TransactionID    string

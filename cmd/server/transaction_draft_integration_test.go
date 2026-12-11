@@ -55,6 +55,7 @@ type testDraftTransaction struct {
 	Amount                float64
 	Revision              int64
 	Description           *string
+	CategoryName          string
 	ExchangeRate          *float64
 	DefaultCurrencyAmount *float64
 	Tags                  []struct{ Name string }
