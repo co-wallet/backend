@@ -153,7 +153,7 @@ func transactionAmountExpr(displayCurrencyIdx int, mode model.AmountMode) string
 		END`, displayCurrencyIdx, analyticsAmount(mode))
 }
 
-func (r *AnalyticsRepository) Summary(ctx context.Context, f model.AnalyticsFilter) (model.AnalyticsSummary, error) {
+func (r *AnalyticsRepository) Balance(ctx context.Context, f model.AnalyticsFilter) (float64, error) {
 	displayCurrency := f.DisplayCurrency
 
 	// --- Balance: initial balances + all-time income shares - expense shares, converted to display currency ---
@@ -219,55 +219,19 @@ func (r *AnalyticsRepository) Summary(ctx context.Context, f model.AnalyticsFilt
 
 	var balance float64
 	if err := r.db.QueryRow(ctx, balanceQuery, bArgs...).Scan(&balance); err != nil {
-		return model.AnalyticsSummary{}, fmt.Errorf("balance query: %w", err)
+		return 0, fmt.Errorf("balance query: %w", err)
 	}
+	return balance, nil
+}
 
-	// --- Expenses and income for the requested period, converted ---
-	pArgs := []any{f.UserID}
-	pIdx := 2
-	pAcctCond, pArgs, pIdx := accountFilter(f.AccountIDs, pArgs, pIdx)
-	pKindCond, pArgs, pIdx := accountKindFilter(f.AccountKinds, pArgs, pIdx)
-	pTxCond, pArgs, pIdx := transactionFilter(f, pArgs, pIdx)
-
-	pDispIdx := pIdx
-	dateFromIdx := pIdx + 1
-	dateToIdx := pIdx + 2
-	pArgs = append(pArgs, displayCurrency, f.DateFrom, f.DateTo)
-
-	pQuery := fmt.Sprintf(`
-		SELECT
-		    COALESCE(SUM(CASE WHEN t.type = 'expense' THEN %s ELSE 0 END), 0) AS expenses,
-		    COALESCE(SUM(CASE WHEN t.type = 'income'  THEN %s ELSE 0 END), 0) AS income,
-		    COUNT(*) FILTER (WHERE t.type = 'expense' AND (%s) IS NULL AND %s <> 0),
-		    COUNT(*) FILTER (WHERE t.type = 'income' AND (%s) IS NULL AND %s <> 0)
-		FROM transactions t
-		%s
-		JOIN accounts a ON a.id = t.account_id
-		WHERE (a.owner_id = $1 OR EXISTS (
-		          SELECT 1 FROM account_members am
-		          WHERE am.account_id = a.id AND am.user_id = $1))%s%s%s
-		  AND a.deleted_at IS NULL
-		  AND t.date >= $%d::date
-		  AND t.date <= $%d::date
-		  AND t.type IN ('expense','income')`,
-		transactionAmountExpr(pDispIdx, f.AmountMode),
-		transactionAmountExpr(pDispIdx, f.AmountMode),
-		transactionAmountExpr(pDispIdx, f.AmountMode),
-		analyticsAmount(f.AmountMode),
-		transactionAmountExpr(pDispIdx, f.AmountMode),
-		analyticsAmount(f.AmountMode),
-		analyticsSharesJoin(f.AmountMode),
-		pAcctCond,
-		pKindCond,
-		pTxCond,
-		dateFromIdx,
-		dateToIdx,
-	)
-
-	var expenses, income float64
-	var expensesMissingAmounts, incomeMissingAmounts int
-	if err := r.db.QueryRow(ctx, pQuery, pArgs...).Scan(&expenses, &income, &expensesMissingAmounts, &incomeMissingAmounts); err != nil {
-		return model.AnalyticsSummary{}, fmt.Errorf("period query: %w", err)
+func (r *AnalyticsRepository) Summary(ctx context.Context, f model.AnalyticsFilter) (model.AnalyticsSummary, error) {
+	balance, err := r.Balance(ctx, f)
+	if err != nil {
+		return model.AnalyticsSummary{}, err
+	}
+	totals, err := r.PeriodTotals(ctx, f)
+	if err != nil {
+		return model.AnalyticsSummary{}, err
 	}
 
 	if f.IncludeTransferExpenses || f.IncludeTransferIncome {
@@ -276,13 +240,14 @@ func (r *AnalyticsRepository) Summary(ctx context.Context, f model.AnalyticsFilt
 			return model.AnalyticsSummary{}, err
 		}
 		if f.IncludeTransferExpenses {
-			expenses += outgoing
+			totals.Expenses += outgoing
 		}
 		if f.IncludeTransferIncome {
-			income += incoming
+			totals.Income += incoming
 		}
 	}
-	return model.AnalyticsSummary{Balance: balance, Expenses: expenses, Income: income, ExpensesMissingAmounts: expensesMissingAmounts, IncomeMissingAmounts: incomeMissingAmounts}, nil
+	return model.AnalyticsSummary{Balance: balance, Expenses: totals.Expenses, Income: totals.Income,
+		ExpensesMissingAmounts: totals.ExpensesMissingAmounts, IncomeMissingAmounts: totals.IncomeMissingAmounts}, nil
 }
 
 func buildByCategoryQuery(f model.AnalyticsFilter) (string, []any) {

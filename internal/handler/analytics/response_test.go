@@ -27,7 +27,7 @@ func TestCategoryStatResponses_JSON(t *testing.T) {
 		{CategoryID: "c-1", CategoryName: "Food", Icon: ptr.To("🍔"), Amount: 42.0},
 		{CategoryID: "c-2", CategoryName: "Other", Amount: 10.0},
 	}
-	raw, err := json.Marshal(toCategoryStatResponses(stats))
+	raw, err := json.Marshal(CategoryStatResponses(stats))
 	assert.NoError(t, err)
 
 	var got []map[string]any
@@ -42,7 +42,7 @@ func TestCategoryStatResponses_JSON(t *testing.T) {
 
 func TestTagStatResponses_JSON(t *testing.T) {
 	stats := []model.TagStat{{TagID: "t-1", TagName: "travel", Amount: 300.0}}
-	raw, err := json.Marshal(toTagStatResponses(stats))
+	raw, err := json.Marshal(TagStatResponses(stats))
 	assert.NoError(t, err)
 
 	var got []map[string]any

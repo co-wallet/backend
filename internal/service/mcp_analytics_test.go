@@ -16,20 +16,20 @@ import (
 
 type ExpenseSummarySuite struct {
 	suite.Suite
-	analytics *mocks.MockExpenseSummaryAnalytics
-	accounts  *mocks.MockExpenseSummaryAccounts
-	users     *mocks.MockExpenseSummaryUsers
-	svc       *service.ExpenseSummaryService
+	analytics *mocks.MockMCPAnalyticsSource
+	accounts  *mocks.MockMCPAnalyticsAccounts
+	users     *mocks.MockMCPAnalyticsUsers
+	svc       *service.MCPAnalyticsService
 }
 
 func TestExpenseSummarySuite(t *testing.T) { suite.Run(t, new(ExpenseSummarySuite)) }
 
 func (s *ExpenseSummarySuite) SetupTest() {
 	ctrl := gomock.NewController(s.T())
-	s.analytics = mocks.NewMockExpenseSummaryAnalytics(ctrl)
-	s.accounts = mocks.NewMockExpenseSummaryAccounts(ctrl)
-	s.users = mocks.NewMockExpenseSummaryUsers(ctrl)
-	s.svc = service.NewExpenseSummaryService(s.analytics, s.accounts, s.users)
+	s.analytics = mocks.NewMockMCPAnalyticsSource(ctrl)
+	s.accounts = mocks.NewMockMCPAnalyticsAccounts(ctrl)
+	s.users = mocks.NewMockMCPAnalyticsUsers(ctrl)
+	s.svc = service.NewMCPAnalyticsService(s.analytics, s.accounts, s.users)
 }
 
 func (s *ExpenseSummarySuite) TestCurrentCalendarMonthAndProfileCurrency() {
@@ -54,7 +54,7 @@ func (s *ExpenseSummarySuite) TestCurrentCalendarMonthAndProfileCurrency() {
 		s.False(f.IncludeTransferExpenses)
 		return []model.CategoryStat{}, nil
 	})
-	result, err := s.svc.Summary(context.Background(), "user", model.ExpenseSummaryFilter{TimeZone: zone})
+	result, err := s.svc.Summary(context.Background(), "user", model.AnalyticsPeriodFilter{TimeZone: zone})
 	s.Require().NoError(err)
 	s.Equal(zone, result.TimeZone)
 	s.Equal("AMD", result.Currency)
@@ -72,23 +72,25 @@ func (s *ExpenseSummarySuite) TestRequestedDatesAndAccountFilters() {
 		UserID: "user", DateFrom: from, DateTo: to, AccountIDs: []string{accountID},
 		DisplayCurrency: "EUR", TxType: model.TransactionTypeExpense, AmountMode: model.AmountModeShare,
 	}).Return(want, nil)
-	result, err := s.svc.Summary(context.Background(), "user", model.ExpenseSummaryFilter{
+	result, err := s.svc.Summary(context.Background(), "user", model.AnalyticsPeriodFilter{
 		DateFrom: from, DateTo: to, AccountIDs: []string{accountID, accountID}, Currency: " eur ",
 	})
 	s.Require().NoError(err)
-	s.Equal(model.ExpenseSummary{DateFrom: from, DateTo: to, TimeZone: "UTC", Currency: "EUR", Categories: want}, result)
+	s.Equal(model.CategorizedAnalytics{AnalyticsPeriod: model.AnalyticsPeriod{
+		DateFrom: from, DateTo: to, TimeZone: "UTC", Currency: "EUR",
+	}, Categories: want}, result)
 }
 
 func (s *ExpenseSummarySuite) TestRejectsUnavailableAccount() {
 	s.accounts.EXPECT().ListByUser(gomock.Any(), "user").Return([]model.Account{}, nil)
-	_, err := s.svc.Summary(context.Background(), "user", model.ExpenseSummaryFilter{
+	_, err := s.svc.Summary(context.Background(), "user", model.AnalyticsPeriodFilter{
 		AccountIDs: []string{"7e2463bc-a88b-4a03-9889-7b8a3bc7aaf2"},
 	})
 	s.ErrorIs(err, apperr.ErrNotFound)
 }
 
 func (s *ExpenseSummarySuite) TestRejectsInvalidFilters() {
-	for name, filter := range map[string]model.ExpenseSummaryFilter{
+	for name, filter := range map[string]model.AnalyticsPeriodFilter{
 		"timezone": {TimeZone: "Unknown/Zone"},
 		"currency": {Currency: "12!"},
 		"account":  {AccountIDs: []string{"invalid"}},

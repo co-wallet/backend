@@ -53,11 +53,11 @@ func TestExpenseSummaryPostgres(t *testing.T) {
 		VALUES ($1,$2,'transfer',1000,900,'USD',DATE '2026-11-30',$3) RETURNING id
 	)
 	INSERT INTO transaction_shares (transaction_id,user_id,amount) SELECT id,$3,1000 FROM transfer`, savings, shared, user)
-	analytics := service.NewAnalyticsService(repository.NewAnalyticsRepository(pool))
-	svc := service.NewExpenseSummaryService(analytics, repository.NewAccountRepository(pool), repository.NewUserRepository(pool))
+	analytics := repository.NewAnalyticsRepository(pool)
+	svc := service.NewMCPAnalyticsService(analytics, repository.NewAccountRepository(pool), repository.NewUserRepository(pool))
 	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, -1)
-	filter := model.ExpenseSummaryFilter{DateFrom: from, DateTo: to, TimeZone: "Europe/Moscow"}
+	filter := model.AnalyticsPeriodFilter{DateFrom: from, DateTo: to, TimeZone: "Europe/Moscow"}
 	report, err := svc.Summary(ctx, user, filter)
 	require.NoError(t, err)
 	require.Equal(t, from, report.DateFrom)
@@ -80,7 +80,7 @@ func TestExpenseSummaryPostgres(t *testing.T) {
 	filter.AccountIDs = []string{savings, private}
 	_, err = svc.Summary(ctx, user, filter)
 	require.ErrorIs(t, err, apperr.ErrNotFound)
-	report, err = svc.Summary(ctx, user, model.ExpenseSummaryFilter{DateFrom: from.AddDate(0, -1, 0), DateTo: from.AddDate(0, 0, -1)})
+	report, err = svc.Summary(ctx, user, model.AnalyticsPeriodFilter{DateFrom: from.AddDate(0, -1, 0), DateTo: from.AddDate(0, 0, -1)})
 	require.NoError(t, err)
 	require.NotNil(t, report.Categories)
 	require.Empty(t, report.Categories)

@@ -75,7 +75,7 @@ func expenseCostSelection(filter model.ExpenseCostFilter, report *model.ExpenseC
 		}
 		return scope, nil
 	}
-	from, to, zone, err := expenseSummaryPeriod(model.ExpenseSummaryFilter{
+	from, to, zone, err := analyticsCalendarPeriod(model.AnalyticsPeriodFilter{
 		DateFrom: filter.DateFrom, DateTo: filter.DateTo, TimeZone: filter.TimeZone,
 	}, time.Now())
 	if err != nil {

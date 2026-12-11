@@ -30,7 +30,7 @@ type CategoryStatResponse struct {
 	Amount         float64 `json:"amount"`
 }
 
-func toCategoryStatResponses(stats []model.CategoryStat) []CategoryStatResponse {
+func CategoryStatResponses(stats []model.CategoryStat) []CategoryStatResponse {
 	out := make([]CategoryStatResponse, len(stats))
 	for i, s := range stats {
 		out[i] = CategoryStatResponse{
@@ -51,7 +51,7 @@ type TagStatResponse struct {
 	Amount         float64 `json:"amount"`
 }
 
-func toTagStatResponses(stats []model.TagStat) []TagStatResponse {
+func TagStatResponses(stats []model.TagStat) []TagStatResponse {
 	out := make([]TagStatResponse, len(stats))
 	for i, s := range stats {
 		out[i] = TagStatResponse{

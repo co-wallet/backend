@@ -24,8 +24,12 @@ type categoryLister interface {
 	List(ctx context.Context, userID string, kind model.CategoryType) ([]model.Category, error)
 }
 
-type summaryReader interface {
-	Summary(ctx context.Context, userID string, filter model.ExpenseSummaryFilter) (model.ExpenseSummary, error)
+type analyticsReader interface {
+	Summary(ctx context.Context, userID string, filter model.AnalyticsPeriodFilter) (model.CategorizedAnalytics, error)
+	IncomeSummary(ctx context.Context, userID string, filter model.AnalyticsPeriodFilter) (model.IncomeSummary, error)
+	TagBreakdown(ctx context.Context, userID string, filter model.AnalyticsPeriodFilter, kind model.TransactionType) (model.TagBreakdown, error)
+	CashFlow(ctx context.Context, userID string, filter model.AnalyticsPeriodFilter, interval model.AnalyticsInterval) (model.CashFlow, error)
+	TotalBalance(ctx context.Context, userID string, filter model.TotalBalanceFilter) (model.TotalBalance, error)
 }
 
 type costReader interface {
@@ -40,7 +44,7 @@ type draftPreparer interface {
 type Services struct {
 	Accounts   accountReader
 	Categories categoryLister
-	Summaries  summaryReader
+	Analytics  analyticsReader
 	Costs      costReader
 	Drafts     draftPreparer
 	History    transactionReader
@@ -53,7 +57,8 @@ func New(services Services, appURL string) http.Handler {
 	links := draftLinks(strings.TrimRight(appURL, "/"))
 	registerAccountTools(server, services.Accounts)
 	registerCategoryTools(server, services.Categories)
-	registerSummaryTool(server, services.Summaries)
+	registerSummaryTool(server, services.Analytics)
+	registerAnalyticsTools(server, services.Analytics)
 	registerTransactionTools(server, services.History)
 	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
 	registerBankImportTool(server, services.Drafts, links)
