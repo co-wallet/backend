@@ -24,6 +24,7 @@ const (
 	DraftNotPending    DraftConflictReason = "not_pending"
 	DraftCostStale     DraftConflictReason = "stale_cost_basis"
 	DraftCostBusy      DraftConflictReason = "cost_history_busy"
+	DraftBankDuplicate DraftConflictReason = "bank_duplicate"
 )
 
 const ExpenseCostDraftSource = "expense_cost_recalculation"
@@ -92,10 +93,12 @@ type DraftAppliedTotal struct {
 }
 
 type DraftBankImportState struct {
-	InitialKey string
-	CurrentKey string
-	AccountIDs []string
-	Submission *BankImportRequest
+	InitialKey     string
+	CurrentKey     string
+	AccountIDs     []string
+	Submission     *BankImportRequest
+	SubmissionKeys []string
+	Rows           map[int]BankImportRowState
 }
 
 type DraftExpenseCost struct {

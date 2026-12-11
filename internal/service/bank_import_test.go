@@ -71,8 +71,8 @@ func (s *bankImportSuite) TestScreenshotRetryOverlapAndTotals() {
 	s.Require().Len(result.Proposals, 3)
 	s.Equal(bankDay, result.Proposals[2].Create.Date)
 	s.Equal(model.BankImportSelected, result.Rows[0].Status)
-	s.Equal(model.BankImportExcluded, result.Rows[1].Status)
-	s.Equal(model.BankImportExcluded, result.Rows[2].Status)
+	s.Equal(model.BankImportAlreadyAccounted, result.Rows[1].Status)
+	s.Equal(model.BankImportAlreadyAccounted, result.Rows[2].Status)
 	s.Equal(model.BankImportSelected, result.Rows[3].Status)
 	s.Equal(model.BankImportPossibleDuplicate, result.Rows[4].Status)
 	s.NotEmpty(result.Rows[4].Matches)
@@ -80,8 +80,8 @@ func (s *bankImportSuite) TestScreenshotRetryOverlapAndTotals() {
 	s.Equal(3, result.Rows[5].ProposalPosition)
 	s.Equal(model.BankImportTotals{
 		BankImportGroup: rub, Recognized: model.BankImportAmount{Count: 5, Amount: "125.0615"},
-		AlreadyAccounted: model.BankImportAmount{Amount: "0.0000"},
-		Excluded:         model.BankImportAmount{Count: 2, Amount: "50.0246"}, Selected: model.BankImportAmount{Count: 2, Amount: "50.0246"},
+		AlreadyAccounted: model.BankImportAmount{Count: 2, Amount: "50.0246"},
+		Excluded:         model.BankImportAmount{Amount: "0.0000"}, Selected: model.BankImportAmount{Count: 2, Amount: "50.0246"},
 	}, result.Totals[1])
 	s.Equal("4.5600", result.Totals[0].Selected.Amount)
 	s.Equal("unavailable", result.Reconciliation[0].Status)
@@ -122,7 +122,7 @@ func (s *bankImportSuite) TestIncompleteAndUnmappedRows() {
 	s.Empty(result.Reconciliation[2].Difference)
 }
 
-func (s *bankImportSuite) TestIdentityConflictAndExplicitSelection() {
+func (s *bankImportSuite) TestConflictingSourceAndIgnoredSubmissionFlags() {
 	rows := []model.BankImportRow{
 		bankRow("rub", "RUB", -24, "photo", 1),
 		bankRow("rub", "RUB", -25, "photo", 1),
@@ -137,13 +137,13 @@ func (s *bankImportSuite) TestIdentityConflictAndExplicitSelection() {
 	result, err := s.review.Review(s.T().Context(), "user", model.BankImportRequest{Rows: rows})
 	s.Require().NoError(err)
 	s.Require().Len(result.Proposals, 1)
-	s.Equal(26.0, result.Proposals[0].Create.Amount)
+	s.Equal(28.0, result.Proposals[0].Create.Amount)
 	s.Equal([]string{"source_identity_conflict"}, result.Rows[0].Reasons)
 	s.Equal(model.BankImportNeedsClarification, result.Rows[1].Status)
-	s.Equal(model.BankImportSelected, result.Rows[2].Status)
+	s.Equal(model.BankImportPossibleDuplicate, result.Rows[2].Status)
 	s.Require().Len(result.Rows[2].Matches, 1)
 	s.Equal("saved", result.Rows[2].Matches[0].TransactionID)
-	s.Equal(model.BankImportExcluded, result.Rows[3].Status)
+	s.Equal(model.BankImportSelected, result.Rows[3].Status)
 }
 
 func (s *bankImportSuite) TestRejectsDuplicateAndInvalidControls() {

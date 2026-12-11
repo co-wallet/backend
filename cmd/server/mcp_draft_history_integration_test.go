@@ -70,10 +70,10 @@ func TestMCPDraftHistoryAfterPartialConfirmation(t *testing.T) {
 	require.Len(t, history.Drafts, 1)
 	require.Equal(t, applied.ID, history.Drafts[0].PackageID)
 	require.Equal(t, applied.Version, history.Drafts[0].Version)
-	require.Equal(t, "applied", history.Drafts[0].Status)
+	require.Equal(t, "draft", history.Drafts[0].Status)
 	require.Equal(t, model.BankImportDraftSource, history.Drafts[0].Source)
 	require.Equal(t, link.ReviewURL, history.Drafts[0].ReviewURL)
-	require.NotNil(t, history.Drafts[0].AppliedAt)
+	require.Nil(t, history.Drafts[0].AppliedAt)
 	require.Empty(t, callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{"page": 2}).Drafts)
 
 	final := callFinancialMCP[json.RawMessage](t, session, getDraftTool, lookup)
@@ -89,7 +89,7 @@ func TestMCPDraftHistoryAfterPartialConfirmation(t *testing.T) {
 	require.Equal(t, model.DraftApplied, details.Proposals[0].Status)
 	require.Equal(t, applied.Proposals[0].AppliedTransactionID, details.Proposals[0].AppliedTransactionID)
 	require.Equal(t, "Protected transfer", *details.Proposals[0].After.Description)
-	require.Equal(t, model.DraftSkipped, details.Proposals[2].Status)
+	require.Equal(t, model.DraftPending, details.Proposals[2].Status)
 	require.Empty(t, details.Proposals[2].AppliedTransactionID)
 	require.JSONEq(t, `[{"currency":"EUR","type":"transfer_credit","count":1,"amount":"5.2500"},
 		{"currency":"RUB","type":"expense","count":1,"amount":"20.1250"},
