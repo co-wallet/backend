@@ -3,10 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/co-wallet/backend/internal/apperr"
 	"github.com/co-wallet/backend/internal/model"
@@ -22,16 +20,11 @@ func (r *TransactionDraftRepository) LockExpenseCostPreparation(ctx context.Cont
 // even when all previously known rows are locked. Ordinary reads keep working.
 // NOWAIT avoids deadlocks with other flows holding a row or table lock.
 func (r *TransactionDraftRepository) LockExpenseCostHistory(ctx context.Context, write bool) error {
-	mode := "SHARE"
+	mode := expenseCostReadLock
 	if write {
-		mode = "EXCLUSIVE"
+		mode = expenseCostWriteLock
 	}
-	_, err := r.db.Exec(ctx, `LOCK TABLE accounts, account_members, categories, transaction_shares, transactions, users IN `+mode+` MODE NOWAIT`)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
-		return fmt.Errorf("expense cost history is being updated: %w", apperr.ErrConflict)
-	}
-	return err
+	return lockExpenseCostHistory(ctx, r.db, mode)
 }
 
 func (r *TransactionDraftRepository) ActiveExpenseCostPackage(ctx context.Context, author, key string) (model.DraftPackage, error) {

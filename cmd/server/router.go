@@ -132,6 +132,7 @@ func newRouter(
 
 			r.Get("/transactions", transactionHandler.List)
 			r.Post("/transactions", transactionHandler.Create)
+			r.Post("/transactions/expense-cost-preview", transactionHandler.PreviewExpenseCost)
 			r.Route("/transaction-draft-packages", transactionDraftHandler.Routes)
 			r.Route("/transactions/{transactionID}", func(r chi.Router) {
 				r.Get("/", transactionHandler.Get)
