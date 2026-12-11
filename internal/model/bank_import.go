@@ -14,6 +14,13 @@ type BankImportRequest struct {
 	ExistingPackageID string
 }
 
+type BankImportRowEdit struct {
+	Version  int64
+	Position int
+	Row      *BankImportRow
+	Excluded *bool
+}
+
 type BankImportRow struct {
 	AccountID, AccountName string
 	Date                   time.Time

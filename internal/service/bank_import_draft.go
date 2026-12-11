@@ -25,15 +25,22 @@ func (s *TransactionDraftService) PrepareBankImport(ctx context.Context, userID 
 	if err := validateBankImportBatch(req); err != nil {
 		return model.DraftPackage{}, err
 	}
-	data, err := json.Marshal(req)
+	key, err := bankImportSubmissionKey(req)
 	if err != nil {
-		return model.DraftPackage{}, fmt.Errorf("encode bank import submission: %w", err)
+		return model.DraftPackage{}, err
 	}
-	digest := sha256.Sum256(data)
-	key := hex.EncodeToString(digest[:])
 	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
 		return w.prepareBankImport(ctx, userID, id, key, req, version)
 	})
+}
+
+func bankImportSubmissionKey(req model.BankImportRequest) (string, error) {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return "", fmt.Errorf("encode bank import submission: %w", err)
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key string, req model.BankImportRequest, version int64) (model.DraftPackage, error) {
@@ -94,6 +101,8 @@ func (w draftWork) saveBankImport(ctx context.Context, draft model.DraftPackage,
 		return model.DraftPackage{}, err
 	}
 	draft.BankImport.CurrentKey, draft.BankImport.AccountIDs = key, review.EvidenceAccountIDs
+	req.ExistingPackageID = ""
+	draft.BankImport.Submission = &req
 	if err := w.bankImportAccess(ctx, draft); err != nil {
 		return model.DraftPackage{}, err
 	}

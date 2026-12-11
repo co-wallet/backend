@@ -80,6 +80,7 @@ type DraftBankImportState struct {
 	InitialKey string
 	CurrentKey string
 	AccountIDs []string
+	Submission *BankImportRequest
 }
 
 type DraftExpenseCost struct {
