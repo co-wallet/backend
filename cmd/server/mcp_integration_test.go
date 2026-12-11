@@ -35,7 +35,8 @@ func TestMCPServer(t *testing.T) {
 	txRepo := repository.NewTransactionRepository(pool)
 	tags := repository.NewTagRepository(pool)
 	mcpHandler := newWalletMCP(pool, "https://wallet.example", accountSvc, service.NewCategoryService(repository.NewCategoryRepository(pool)),
-		service.NewTransactionDraftService(pool, txRepo, accounts, tags), service.NewTransactionService(pool, txRepo, accounts, tags))
+		service.NewTransactionDraftService(pool, txRepo, accounts, tags), service.NewTransactionService(pool, txRepo, accounts, tags),
+		service.NewTagService(tags), service.NewCurrencyService(repository.NewCurrencyRepository(pool)))
 	server := httptest.NewServer(newRouter(auth, service.NewUserService(users), accountSvc, nil, nil, nil, nil,
 		nil, nil, nil, accounts, nil, connections, nil, mcpHandler))
 	t.Cleanup(server.Close)
@@ -102,9 +103,9 @@ func TestMCPServer(t *testing.T) {
 		require.NotNil(t, tool.InputSchema)
 		require.NotNil(t, tool.OutputSchema)
 	}
-	require.Len(t, annotations, 13)
+	require.Len(t, annotations, 16)
 	for _, name := range []string{toolName, accountBalancesTool, categoriesTool, summaryTool, costTool, listTransactionsTool, getTransactionTool,
-		incomeSummaryTool, tagBreakdownTool, cashFlowTool, totalBalanceTool} {
+		incomeSummaryTool, tagBreakdownTool, cashFlowTool, totalBalanceTool, tagsTool, accountMembersTool, currenciesTool} {
 		require.Contains(t, annotations, name)
 		require.True(t, annotations[name].ReadOnlyHint)
 	}

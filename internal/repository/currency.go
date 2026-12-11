@@ -20,7 +20,7 @@ func NewCurrencyRepository(db *pgxpool.Pool) *CurrencyRepository {
 func (r *CurrencyRepository) ListActive(ctx context.Context, extraCodes []string) ([]model.CurrencyWithRate, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT c.code, c.name, c.symbol, c.is_active,
-		       COALESCE(er.rate, 0) AS rate_to_usd
+		       COALESCE(er.rate, 0) AS rate_to_usd, er.fetched_at
 		FROM currencies c
 		LEFT JOIN exchange_rates er
 		       ON er.base_currency = 'USD' AND er.quote_currency = c.code
@@ -34,7 +34,7 @@ func (r *CurrencyRepository) ListActive(ctx context.Context, extraCodes []string
 	var result []model.CurrencyWithRate
 	for rows.Next() {
 		var c model.CurrencyWithRate
-		if err := rows.Scan(&c.Code, &c.Name, &c.Symbol, &c.IsActive, &c.RateToUSD); err != nil {
+		if err := rows.Scan(&c.Code, &c.Name, &c.Symbol, &c.IsActive, &c.RateToUSD, &c.RateFetchedAt); err != nil {
 			return nil, err
 		}
 		// USD itself: rate to USD is 1

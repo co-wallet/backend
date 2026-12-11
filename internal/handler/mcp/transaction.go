@@ -77,7 +77,7 @@ func registerTransactionTools(server *mcp.Server, transactions transactionReader
 		Name: "get_transaction", Description: "Get a saved transaction by ID with its accounts, amounts, category, tags and the connected user's saved share when visible.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, userID string, input transactionLookup) (historyTransaction, error) {
-		id, err := parseTransactionHistoryID("transactionId", input.ID)
+		id, err := parseToolUUID("transactionId", input.ID)
 		if err != nil {
 			return historyTransaction{}, err
 		}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/co-wallet/backend/internal/apperr"
@@ -18,6 +19,7 @@ import (
 type accountReader interface {
 	ListByUser(ctx context.Context, userID string) ([]model.Account, error)
 	ListWithBalances(ctx context.Context, userID, currency string) ([]model.AccountWithBalance, error)
+	GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error)
 }
 
 type categoryLister interface {
@@ -44,6 +46,8 @@ type draftPreparer interface {
 type Services struct {
 	Accounts   accountReader
 	Categories categoryLister
+	Tags       tagLister
+	Currencies currencyLister
 	Analytics  analyticsReader
 	Costs      costReader
 	Drafts     draftPreparer
@@ -57,6 +61,8 @@ func New(services Services, appURL string) http.Handler {
 	links := draftLinks(strings.TrimRight(appURL, "/"))
 	registerAccountTools(server, services.Accounts)
 	registerCategoryTools(server, services.Categories)
+	registerTagsTool(server, services.Tags)
+	registerCurrenciesTool(server, services.Currencies)
 	registerSummaryTool(server, services.Analytics)
 	registerAnalyticsTools(server, services.Analytics)
 	registerTransactionTools(server, services.History)
@@ -109,6 +115,14 @@ func toolError(ctx context.Context, name string, err error) error {
 		slog.ErrorContext(ctx, "MCP tool failed", "tool", name, "err", err)
 		return errors.New("the requested operation could not be completed")
 	}
+}
+
+func parseToolUUID(field, raw string) (string, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s must contain valid UUIDs: %w", field, apperr.ErrValidation)
+	}
+	return id.String(), nil
 }
 
 type draftLink struct {

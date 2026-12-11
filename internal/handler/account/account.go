@@ -92,7 +92,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if a.AccessMode == model.AccountAccessModeShared {
-		members, err := h.service.GetMembers(r.Context(), accountID)
+		members, err := h.service.GetMembers(r.Context(), middleware.UserIDFromCtx(r.Context()), accountID)
 		if err != nil {
 			handleServiceError(w, err)
 			return

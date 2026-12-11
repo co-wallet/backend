@@ -11,12 +11,12 @@ import (
 
 func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
 	accountID := chi.URLParam(r, "accountID")
-	members, err := h.service.GetMembers(r.Context(), accountID)
+	members, err := h.service.GetMembers(r.Context(), middleware.UserIDFromCtx(r.Context()), accountID)
 	if err != nil {
 		handleServiceError(w, err)
 		return
 	}
-	jsonResponse(w, toMemberResponses(members), http.StatusOK)
+	jsonResponse(w, MemberResponses(members), http.StatusOK)
 }
 
 func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +37,7 @@ func (h *Handler) AddMember(w http.ResponseWriter, r *http.Request) {
 		handleServiceError(w, err)
 		return
 	}
-	jsonResponse(w, toMemberResponses(members), http.StatusOK)
+	jsonResponse(w, MemberResponses(members), http.StatusOK)
 }
 
 func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		handleServiceError(w, err)
 		return
 	}
-	jsonResponse(w, toMemberResponses(members), http.StatusOK)
+	jsonResponse(w, MemberResponses(members), http.StatusOK)
 }
 
 func (h *Handler) RemoveMember(w http.ResponseWriter, r *http.Request) {

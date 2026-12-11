@@ -175,7 +175,7 @@ func (s *AccountHandlerSuite) TestGet_SharedWithMembers() {
 		GetByID(gomock.Any(), "a1").
 		Return(model.Account{ID: "a1", AccessMode: model.AccountAccessModeShared}, nil)
 	s.svc.EXPECT().
-		GetMembers(gomock.Any(), "a1").
+		GetMembers(gomock.Any(), "u1", "a1").
 		Return([]model.AccountMember{{AccountID: "a1", UserID: "u1", Username: "alice", DefaultShare: 1}}, nil)
 
 	req := withAccountParam(withUser(httptest.NewRequest(http.MethodGet, "/accounts/a1", nil), "u1"), "a1")
@@ -262,10 +262,10 @@ func (s *AccountHandlerSuite) TestDelete_Forbidden() {
 
 func (s *AccountHandlerSuite) TestListMembers_Success() {
 	s.svc.EXPECT().
-		GetMembers(gomock.Any(), "a1").
+		GetMembers(gomock.Any(), "u1", "a1").
 		Return([]model.AccountMember{{AccountID: "a1", UserID: "u1"}}, nil)
 
-	req := withAccountParam(httptest.NewRequest(http.MethodGet, "/accounts/a1/members", nil), "a1")
+	req := withAccountParam(withUser(httptest.NewRequest(http.MethodGet, "/accounts/a1/members", nil), "u1"), "a1")
 	rec := httptest.NewRecorder()
 	s.h.ListMembers(rec, req)
 	s.Equal(http.StatusOK, rec.Code)

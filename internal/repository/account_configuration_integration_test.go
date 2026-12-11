@@ -22,13 +22,13 @@ func TestAccountConfigurationAPI(t *testing.T) {
 	repo := repository.NewAccountRepository(f.pool)
 	var personal, shared accounthandler.AccountResponse
 	importRequest(t, h, token, "POST", "/api/accounts", []byte(`{"name":"Personal","currency":"USD","initialBalanceDate":"2026-01-01"}`), 201, &personal)
-	members, err := repo.GetMembers(ctx, personal.ID)
+	members, err := repo.GetMembers(ctx, f.user, personal.ID)
 	require.NoError(t, err)
 	require.Len(t, members, 1)
 	require.Equal(t, f.user, members[0].UserID)
 	require.Equal(t, 1.0, members[0].DefaultShare)
 	importRequest(t, h, token, "POST", "/api/accounts", []byte(`{"name":"Shared","accessMode":"shared","currency":"EUR","initialBalanceDate":"2026-01-01","members":[{"username":"importer","defaultShare":0.3333},{"username":"other","defaultShare":0.6667}]}`), 201, &shared)
-	members, err = repo.GetMembers(ctx, shared.ID)
+	members, err = repo.GetMembers(ctx, f.user, shared.ID)
 	require.NoError(t, err)
 	require.Len(t, members, 2)
 	for _, a := range []accounthandler.AccountResponse{personal, shared} {
