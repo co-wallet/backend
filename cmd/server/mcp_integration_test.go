@@ -29,9 +29,7 @@ func TestMCPServer(t *testing.T) {
 	connections := service.NewMCPConnectionService(repository.NewMCPConnectionRepository(pool))
 	ownerSession, err := auth.IssueTokens(model.User{ID: ownerID, IsAdmin: true})
 	require.NoError(t, err)
-	ownerConnection, ownerToken, err := connections.Create(ctx, ownerID, "Owner assistant", model.MCPScopeRead)
-	require.NoError(t, err)
-	_, otherToken, err := connections.Create(ctx, otherID, "Other assistant", model.MCPScopeRead)
+	otherSession, err := auth.IssueTokens(model.User{ID: otherID})
 	require.NoError(t, err)
 
 	mcpHandler := newWalletMCP(pool, "https://wallet.example", accountSvc, service.NewCategoryService(repository.NewCategoryRepository(pool)),
@@ -41,6 +39,42 @@ func TestMCPServer(t *testing.T) {
 	t.Cleanup(server.Close)
 	const path = "/api/mcp"
 	const toolName = "list_accounts"
+	const connectionPath = "/api/users/me/mcp-connections"
+
+	request := func(method, route, token, origin, protocolVersion, body string, status int) ([]byte, http.Header) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, server.URL+route, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("MCP-Protocol-Version", protocolVersion)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		response, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, response.Body.Close()) }()
+		payload, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, response.StatusCode, "%s", payload)
+		return payload, response.Header
+	}
+	type connectionResponse struct{ ID, Token string }
+	issue := func(webToken string) connectionResponse {
+		t.Helper()
+		payload, _ := request(http.MethodPost, connectionPath, webToken, "", "",
+			`{"name":"Assistant","scope":"read"}`, http.StatusCreated)
+		var connection connectionResponse
+		require.NoError(t, json.Unmarshal(payload, &connection))
+		require.NotEmpty(t, connection.ID)
+		require.NotEmpty(t, connection.Token)
+		return connection
+	}
+	ownerConnection, otherConnection := issue(ownerSession.AccessToken), issue(otherSession.AccessToken)
+	ownerToken, otherToken := ownerConnection.Token, otherConnection.Token
 
 	connect := func(token string) *mcp.ClientSession {
 		t.Helper()
@@ -136,28 +170,6 @@ func TestMCPServer(t *testing.T) {
 	listAccounts(other, otherOnly)
 	listAccounts(owner, ownerOnly, shared)
 
-	request := func(method, route, token, origin, protocolVersion, body string, status int) ([]byte, http.Header) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, server.URL+route, strings.NewReader(body))
-		require.NoError(t, err)
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("MCP-Protocol-Version", protocolVersion)
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		response, err := server.Client().Do(req)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, response.Body.Close()) }()
-		payload, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		require.Equal(t, status, response.StatusCode, "%s", payload)
-		return payload, response.Header
-	}
-
 	const legacyVersion = "2025-11-25"
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"legacy-test","version":"1.0.0"}}}`
 	request(http.MethodPost, path, ownerSession.AccessToken, "", "", initialize, http.StatusUnauthorized)
@@ -176,11 +188,17 @@ func TestMCPServer(t *testing.T) {
 
 	request(http.MethodGet, "/api/admin/users", ownerToken, "", "", "", http.StatusUnauthorized)
 	request(http.MethodPost, "/api/transactions", ownerToken, "", "", "{}", http.StatusUnauthorized)
-	request(http.MethodDelete, "/api/users/me/mcp-connections/"+ownerConnection.ID, ownerSession.AccessToken,
+	request(http.MethodDelete, connectionPath+"/"+ownerConnection.ID, otherSession.AccessToken,
+		"", "", "", http.StatusNotFound)
+	listAccounts(owner, ownerOnly, shared)
+	request(http.MethodDelete, connectionPath+"/"+ownerConnection.ID, ownerSession.AccessToken,
 		"", "", "", http.StatusNoContent)
 	_, err = owner.CallTool(ctx, &mcp.CallToolParams{Name: toolName})
 	require.ErrorContains(t, err, "Unauthorized")
 	request(http.MethodPost, path, ownerToken, "", "", initialize, http.StatusUnauthorized)
 	listAccounts(other, otherOnly)
-	request(http.MethodGet, "/api/users/me", ownerSession.AccessToken, "", "", "", http.StatusOK)
+	me, _ := request(http.MethodGet, "/api/users/me", ownerSession.AccessToken, "", "", "", http.StatusOK)
+	var profile struct{ ID string }
+	require.NoError(t, json.Unmarshal(me, &profile))
+	require.Equal(t, ownerID, profile.ID)
 }
