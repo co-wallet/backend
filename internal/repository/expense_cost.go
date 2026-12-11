@@ -1,0 +1,96 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/co-wallet/backend/internal/apperr"
+	"github.com/co-wallet/backend/internal/model"
+)
+
+// ReadExpenseCostHistory uses one statement so rights, transaction revisions,
+// opening balances and shares always come from the same PostgreSQL snapshot.
+func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, userID string, scope model.ExpenseCostScope) (model.ExpenseCostHistory, error) {
+	const query = `
+		WITH RECURSIVE visible AS MATERIALIZED (
+		    SELECT a.id, a.currency, a.initial_balance, a.initial_balance_date
+		    FROM accounts a
+		    WHERE a.deleted_at IS NULL AND (a.owner_id = $1 OR EXISTS (
+		        SELECT 1 FROM account_members m WHERE m.account_id = a.id AND m.user_id = $1
+		    ))
+		), selected AS MATERIALIZED (
+		    SELECT t.id, t.account_id, t.date, share.amount AS share_amount
+		    FROM transactions t JOIN visible a ON a.id = t.account_id
+		    LEFT JOIN transaction_shares share ON share.transaction_id = t.id AND share.user_id = $1
+		    WHERE t.type = 'expense' AND (
+		        t.id = ANY($2::uuid[]) OR (
+		            t.date BETWEEN $4::date AND $5::date AND share.amount IS NOT NULL
+		            AND (COALESCE(cardinality($3::uuid[]), 0) = 0 OR a.id = ANY($3::uuid[]))
+		        )
+		    )
+		), cutoff AS (
+		    SELECT GREATEST(max(date), $7::date) AS day FROM selected
+		), relevant(id) AS (
+		    (SELECT account_id FROM selected UNION SELECT id FROM visible WHERE id = $6::uuid)
+		    UNION
+		    SELECT src.id FROM relevant dst
+		    JOIN transactions t ON t.to_account_id = dst.id AND t.type = 'transfer'
+		    JOIN visible src ON src.id = t.account_id
+		    CROSS JOIN cutoff WHERE t.date <= cutoff.day
+		), history_end AS (
+		    SELECT GREATEST(cutoff.day + 1, (
+		        SELECT max(t.date) FROM transactions t JOIN relevant a ON a.id = t.account_id
+		        WHERE t.type = 'expense' AND t.date > cutoff.day
+		          AND (t.id = ANY($8::uuid[]) OR t.description ~* '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+		    )) AS day FROM cutoff
+		), accounts_for_cost AS (
+		    SELECT a.id AS "ID", a.currency AS "Currency", a.initial_balance AS "InitialBalance",
+		           a.initial_balance_date::timestamp AT TIME ZONE 'UTC' AS "InitialBalanceDate"
+		    FROM visible a JOIN relevant r USING (id)
+		), movement_ids AS (
+		    SELECT t.id FROM relevant a JOIN transactions t ON t.account_id = a.id
+		    CROSS JOIN history_end h WHERE t.date <= h.day
+		    UNION
+		    SELECT t.id FROM relevant a JOIN transactions t ON t.to_account_id = a.id AND t.type = 'transfer'
+		    CROSS JOIN history_end h WHERE t.date <= h.day
+		    UNION
+		    SELECT t.id FROM transactions t JOIN visible a ON a.id = t.account_id
+		    CROSS JOIN history_end h WHERE t.date <= h.day AND t.type = 'expense' AND t.id = ANY($8::uuid[])
+		), movements AS (
+		    SELECT t.id AS "ID", t.revision AS "Revision", t.type AS "Type",
+		           t.date::timestamp AT TIME ZONE 'UTC' AS "Date", t.created_at AS "CreatedAt",
+		           COALESCE(src.id::text, '') AS "AccountID", COALESCE(dst.id::text, '') AS "ToAccountID",
+		           CASE WHEN src.id IS NOT NULL THEN t.amount ELSE 0 END AS "Amount",
+		           CASE WHEN src.id IS NOT NULL THEN t.currency ELSE '' END AS "Currency",
+		           COALESCE(dst.currency, '') AS "ToCurrency",
+		           CASE WHEN dst.id IS NOT NULL THEN COALESCE(t.to_amount,
+		                CASE WHEN t.currency = dst.currency THEN t.amount END) END AS "ToAmount",
+		           s.share_amount AS "ShareAmount", s.id IS NOT NULL AS "Selected",
+		           CASE WHEN t.type = 'expense' THEN COALESCE(t.description, '') ELSE '' END AS "Description",
+		           COALESCE(c.name, '') AS "Category"
+		    FROM transactions t JOIN movement_ids m USING (id)
+		    LEFT JOIN visible src ON src.id = t.account_id
+		    LEFT JOIN visible dst ON dst.id = t.to_account_id AND t.type = 'transfer'
+		    LEFT JOIN selected s ON s.id = t.id
+		    LEFT JOIN categories c ON c.id = t.category_id AND t.type = 'expense' AND src.id IS NOT NULL
+		)
+		SELECT u.default_currency,
+		       (SELECT count(*) FROM visible WHERE id = ANY($3::uuid[])),
+		       (SELECT jsonb_agg(a) FROM accounts_for_cost a),
+		       (SELECT jsonb_agg(t) FROM movements t)
+		FROM users u WHERE u.id = $1 AND u.is_active`
+	var history model.ExpenseCostHistory
+	err := r.db.QueryRow(ctx, query, userID, scope.ExpenseIDs, scope.AccountIDs, scope.DateFrom, scope.DateTo,
+		scope.PreviewAccountID, scope.PreviewDate, scope.FeeExpenseIDs,
+	).Scan(&history.BaseCurrency, &history.VisibleAccountCount, &history.Accounts, &history.Events)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.ExpenseCostHistory{}, fmt.Errorf("expense cost user: %w", apperr.ErrNotFound)
+	}
+	if err != nil {
+		return model.ExpenseCostHistory{}, fmt.Errorf("read expense cost history: %w", err)
+	}
+	return history, nil
+}
