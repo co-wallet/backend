@@ -21,35 +21,25 @@ type ExpenseCostRepository interface {
 }
 
 type ExpenseCostService struct {
-	repo ExpenseCostRepository
+	repo                   ExpenseCostRepository
+	requireVisibleEvidence bool
 }
 
 func NewExpenseCostService(repo ExpenseCostRepository) *ExpenseCostService {
 	return &ExpenseCostService{repo: repo}
 }
 
+// WithVisibleEvidence restricts report references to fully visible operations.
+func (s ExpenseCostService) WithVisibleEvidence() *ExpenseCostService {
+	s.requireVisibleEvidence = true
+	return &s
+}
+
 func (s *ExpenseCostService) Calculate(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.ExpenseCostReport, error) {
-	ids, err := expenseCostIDs(filter.ExpenseIDs)
+	var report model.ExpenseCostReport
+	scope, err := expenseCostSelection(filter, &report)
 	if err != nil {
 		return model.ExpenseCostReport{}, err
-	}
-	accountIDs, err := expenseCostIDs(filter.AccountIDs)
-	if err != nil {
-		return model.ExpenseCostReport{}, err
-	}
-	report := model.ExpenseCostReport{Expenses: []model.ExpenseCost{}}
-	scope := model.ExpenseCostScope{ExpenseIDs: ids, AccountIDs: accountIDs}
-	if len(ids) == 0 {
-		from, to, zone, err := expenseSummaryPeriod(model.ExpenseSummaryFilter{
-			DateFrom: filter.DateFrom, DateTo: filter.DateTo, TimeZone: filter.TimeZone,
-		}, time.Now())
-		if err != nil {
-			return model.ExpenseCostReport{}, err
-		}
-		report.DateFrom, report.DateTo, report.TimeZone = from, to, zone
-		scope.DateFrom, scope.DateTo = &from, &to
-	} else if len(accountIDs) > 0 || !filter.DateFrom.IsZero() || !filter.DateTo.IsZero() || strings.TrimSpace(filter.TimeZone) != "" {
-		return model.ExpenseCostReport{}, fmt.Errorf("select expense IDs or a period and accounts: %w", apperr.ErrValidation)
 	}
 	history, ledger, err := s.readCostHistory(ctx, userID, scope, filter.Fees)
 	if err != nil {
@@ -60,10 +50,58 @@ func (s *ExpenseCostService) Calculate(ctx context.Context, userID string, filte
 	if err != nil {
 		return model.ExpenseCostReport{}, err
 	}
-	if len(report.Expenses) < len(ids) {
+	if len(report.Expenses) < len(scope.ExpenseIDs) {
 		return model.ExpenseCostReport{}, fmt.Errorf("expense unavailable: %w", apperr.ErrNotFound)
 	}
+	if s.requireVisibleEvidence {
+		redactExpenseCostReport(report.Expenses, history.Events)
+	}
 	return report, nil
+}
+
+func expenseCostSelection(filter model.ExpenseCostFilter, report *model.ExpenseCostReport) (model.ExpenseCostScope, error) {
+	ids, err := expenseCostIDs(filter.ExpenseIDs)
+	if err != nil {
+		return model.ExpenseCostScope{}, err
+	}
+	accountIDs, err := expenseCostIDs(filter.AccountIDs)
+	if err != nil {
+		return model.ExpenseCostScope{}, err
+	}
+	scope := model.ExpenseCostScope{ExpenseIDs: ids, AccountIDs: accountIDs}
+	if len(ids) > 0 {
+		if len(accountIDs) > 0 || !filter.DateFrom.IsZero() || !filter.DateTo.IsZero() || strings.TrimSpace(filter.TimeZone) != "" {
+			return model.ExpenseCostScope{}, fmt.Errorf("select expense IDs or a period and accounts: %w", apperr.ErrValidation)
+		}
+		return scope, nil
+	}
+	from, to, zone, err := expenseSummaryPeriod(model.ExpenseSummaryFilter{
+		DateFrom: filter.DateFrom, DateTo: filter.DateTo, TimeZone: filter.TimeZone,
+	}, time.Now())
+	if err != nil {
+		return model.ExpenseCostScope{}, err
+	}
+	report.DateFrom, report.DateTo, report.TimeZone = from, to, zone
+	scope.DateFrom, scope.DateTo = &from, &to
+	return scope, nil
+}
+
+// Use the same visibility snapshot as FIFO. An incoming transfer from an
+// inaccessible account can explain unknown funds without identifying the transfer.
+func redactExpenseCostReport(expenses []model.ExpenseCost, events []model.ExpenseCostEvent) {
+	evidence := make(map[string][]string, len(events))
+	for _, event := range events {
+		if expenseCostEventVisible(event) {
+			evidence[event.ID] = nil
+		}
+	}
+	for i := range expenses {
+		expenses[i] = safeDraftExpenseCost(expenses[i], evidence).Calculation
+	}
+}
+
+func expenseCostEventVisible(event model.ExpenseCostEvent) bool {
+	return event.AccountID != "" && (event.Type != model.TransactionTypeTransfer || event.ToAccountID != "")
 }
 
 // Preview inserts a prospective expense after the saved operations of its

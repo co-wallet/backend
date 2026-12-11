@@ -15,8 +15,7 @@ import (
 // Serialize identical preparations by author before reading the current
 // snapshot. The unique index also protects the invariant at the storage layer.
 func (r *TransactionDraftRepository) LockExpenseCostPreparation(ctx context.Context, author string) error {
-	_, err := r.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('expense-cost-draft:' || $1, 0))`, author)
-	return err
+	return r.lockPreparation(ctx, "expense-cost-draft:"+author)
 }
 
 // Use table locks because newly inserted movements can change a FIFO basis

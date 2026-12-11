@@ -34,8 +34,10 @@ func TestMCPServer(t *testing.T) {
 	_, otherToken, err := connections.Create(ctx, otherID, "Other assistant", model.MCPScopeRead)
 	require.NoError(t, err)
 
+	mcpHandler := newWalletMCP(pool, "https://wallet.example", accountSvc, service.NewCategoryService(repository.NewCategoryRepository(pool)),
+		service.NewTransactionDraftService(pool, repository.NewTransactionRepository(pool), accounts, repository.NewTagRepository(pool)))
 	server := httptest.NewServer(newRouter(auth, service.NewUserService(users), accountSvc, nil, nil, nil, nil,
-		nil, nil, nil, accounts, nil, connections, nil))
+		nil, nil, nil, accounts, nil, connections, nil, mcpHandler))
 	t.Cleanup(server.Close)
 	const path = "/api/mcp"
 	const toolName = "list_accounts"
@@ -58,9 +60,26 @@ func TestMCPServer(t *testing.T) {
 
 	tools, err := owner.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 1)
-	require.Equal(t, toolName, tools.Tools[0].Name)
-	require.True(t, tools.Tools[0].Annotations.ReadOnlyHint)
+	annotations := make(map[string]*mcp.ToolAnnotations)
+	for _, tool := range tools.Tools {
+		annotations[tool.Name] = tool.Annotations
+		require.NotNil(t, tool.InputSchema)
+		require.NotNil(t, tool.OutputSchema)
+	}
+	require.Len(t, annotations, 6)
+	for _, name := range []string{toolName, categoriesTool, summaryTool, costTool} {
+		require.Contains(t, annotations, name)
+		require.True(t, annotations[name].ReadOnlyHint)
+	}
+	for _, name := range []string{bankImportTool, prepareTool} {
+		require.Contains(t, annotations, name)
+		require.False(t, annotations[name].ReadOnlyHint)
+		require.True(t, annotations[name].IdempotentHint)
+	}
+	require.NotNil(t, annotations[bankImportTool].DestructiveHint)
+	require.True(t, *annotations[bankImportTool].DestructiveHint)
+	require.NotNil(t, annotations[prepareTool].DestructiveHint)
+	require.False(t, *annotations[prepareTool].DestructiveHint)
 
 	type accountJSON struct {
 		ID         string                  `json:"id"`

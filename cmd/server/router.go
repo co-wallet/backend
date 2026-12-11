@@ -17,7 +17,6 @@ import (
 	categoryhandler "github.com/co-wallet/backend/internal/handler/category"
 	currencyhandler "github.com/co-wallet/backend/internal/handler/currency"
 	invitehandler "github.com/co-wallet/backend/internal/handler/invite"
-	mcphandler "github.com/co-wallet/backend/internal/handler/mcp"
 	mcpconnectionhandler "github.com/co-wallet/backend/internal/handler/mcpconnection"
 	monefyhandler "github.com/co-wallet/backend/internal/handler/monefy"
 	taghandler "github.com/co-wallet/backend/internal/handler/tag"
@@ -42,6 +41,7 @@ func newRouter(
 	importSvc *service.ImportService,
 	mcpConnectionSvc *service.MCPConnectionService,
 	transactionDraftSvc *service.TransactionDraftService,
+	mcpHandler http.Handler,
 ) http.Handler {
 	authHandler := authhandler.New(authSvc, userSvc)
 	accountHandler := accounthandler.New(accountSvc, userSvc)
@@ -55,7 +55,6 @@ func newRouter(
 	inviteHandler := invitehandler.New(inviteSvc)
 	importHandler := monefyhandler.New(importSvc)
 	mcpConnectionHandler := mcpconnectionhandler.New(mcpConnectionSvc)
-	mcpHandler := mcphandler.New(accountSvc)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
@@ -75,7 +74,9 @@ func newRouter(
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", handler.Health)
-		r.With(middleware.MCPAuth(mcpConnectionSvc)).Handle("/mcp", mcpHandler)
+		if mcpHandler != nil {
+			r.With(middleware.MCPAuth(mcpConnectionSvc)).Handle("/mcp", mcpHandler)
+		}
 
 		r.Route("/auth", func(r chi.Router) {
 			r.Use(authLimiter)

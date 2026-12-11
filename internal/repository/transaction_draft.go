@@ -25,19 +25,24 @@ func (r *TransactionDraftRepository) WithTx(tx pgx.Tx) *TransactionDraftReposito
 	return &TransactionDraftRepository{db: tx}
 }
 
+func (r *TransactionDraftRepository) lockPreparation(ctx context.Context, key string) error {
+	_, err := r.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+	return err
+}
+
 func (r *TransactionDraftRepository) Create(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals, expense_cost_filter, expense_cost_key)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals, expense_cost_filter, expense_cost_key, bank_import_state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, version, created_at, updated_at`,
-		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals, draft.ExpenseCostFilter, draft.ExpenseCostKey,
+		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals, draft.ExpenseCostFilter, draft.ExpenseCostKey, draft.BankImport,
 	).Scan(&draft.ID, &draft.Version, &draft.CreatedAt, &draft.UpdatedAt)
 	return draft, err
 }
 
 func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id string, forUpdate bool) (model.DraftPackage, error) {
 	query := `SELECT id, author_id, source, version, created_at, updated_at, applied_at, diagnostics, proposals,
-		expense_cost_filter, expense_cost_key
+		expense_cost_filter, expense_cost_key, bank_import_state
 		FROM transaction_draft_packages WHERE author_id = $1 AND id = $2`
 	if forUpdate {
 		query += " FOR UPDATE"
@@ -45,7 +50,7 @@ func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id strin
 	var draft model.DraftPackage
 	err := r.db.QueryRow(ctx, query, authorID, id).Scan(&draft.ID, &draft.AuthorID, &draft.Source, &draft.Version,
 		&draft.CreatedAt, &draft.UpdatedAt, &draft.AppliedAt, &draft.Diagnostics, &draft.Proposals,
-		&draft.ExpenseCostFilter, &draft.ExpenseCostKey)
+		&draft.ExpenseCostFilter, &draft.ExpenseCostKey, &draft.BankImport)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
@@ -65,11 +70,11 @@ func (r *TransactionDraftRepository) List(ctx context.Context, authorID string, 
 // Save is used only while holding the package row lock. Finalized packages are immutable.
 func (r *TransactionDraftRepository) Save(ctx context.Context, draft model.DraftPackage, finalize bool) (model.DraftPackage, error) {
 	err := r.db.QueryRow(ctx, `
-		UPDATE transaction_draft_packages SET proposals = $3, version = version + 1,
+		UPDATE transaction_draft_packages SET proposals = $3, version = version + 1, diagnostics = $5, bank_import_state = $6,
 			updated_at = clock_timestamp(), applied_at = CASE WHEN $4 THEN statement_timestamp() END
 		WHERE author_id = $1 AND id = $2 AND applied_at IS NULL
 		RETURNING version, updated_at, applied_at`,
-		draft.AuthorID, draft.ID, draft.Proposals, finalize,
+		draft.AuthorID, draft.ID, draft.Proposals, finalize, draft.Diagnostics, draft.BankImport,
 	).Scan(&draft.Version, &draft.UpdatedAt, &draft.AppliedAt)
 	return draft, err
 }

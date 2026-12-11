@@ -2,10 +2,16 @@ package mcphandler
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/co-wallet/backend/internal/apperr"
+	"github.com/co-wallet/backend/internal/middleware"
 	"github.com/co-wallet/backend/internal/model"
 )
 
@@ -13,11 +19,41 @@ type accountLister interface {
 	ListByUser(ctx context.Context, userID string) ([]model.Account, error)
 }
 
-func New(accounts accountLister) http.Handler {
+type categoryLister interface {
+	List(ctx context.Context, userID string, kind model.CategoryType) ([]model.Category, error)
+}
+
+type summaryReader interface {
+	Summary(ctx context.Context, userID string, filter model.ExpenseSummaryFilter) (model.ExpenseSummary, error)
+}
+
+type costReader interface {
+	Calculate(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.ExpenseCostReport, error)
+}
+
+type draftPreparer interface {
+	PrepareBankImport(ctx context.Context, userID string, input model.BankImportRequest, version int64) (model.DraftPackage, error)
+	PrepareExpenseCost(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.DraftPackage, error)
+}
+
+type Services struct {
+	Accounts   accountLister
+	Categories categoryLister
+	Summaries  summaryReader
+	Costs      costReader
+	Drafts     draftPreparer
+}
+
+func New(services Services, appURL string) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "co-wallet", Version: "1.0.0"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	registerAccountTools(server, accounts)
+	links := draftLinks(strings.TrimRight(appURL, "/"))
+	registerAccountTools(server, services.Accounts)
+	registerCategoryTools(server, services.Categories)
+	registerSummaryTool(server, services.Summaries)
+	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
+	registerBankImportTool(server, services.Drafts, links)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
@@ -36,4 +72,45 @@ func New(accounts accountLister) http.Handler {
 		}
 		transport.ServeHTTP(w, r)
 	})
+}
+
+func registerTool[In, Out any](server *mcp.Server, tool *mcp.Tool, run func(context.Context, string, In) (Out, error)) {
+	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		userID := middleware.UserIDFromCtx(ctx)
+		if userID == "" {
+			var empty Out
+			return nil, empty, errors.New("MCP connection is required")
+		}
+		result, err := run(ctx, userID, input)
+		if err != nil {
+			return nil, result, toolError(ctx, tool.Name, err)
+		}
+		return nil, result, nil
+	})
+}
+
+func toolError(ctx context.Context, name string, err error) error {
+	switch {
+	case errors.Is(err, apperr.ErrValidation):
+		return fmt.Errorf("invalid tool arguments: %w", err)
+	case errors.Is(err, apperr.ErrNotFound), errors.Is(err, apperr.ErrForbidden):
+		return errors.New("the requested data or draft is unavailable")
+	case errors.Is(err, apperr.ErrConflict):
+		return errors.New("the draft or its underlying data changed. Refresh it before trying again")
+	default:
+		slog.ErrorContext(ctx, "MCP tool failed", "tool", name, "err", err)
+		return errors.New("the requested operation could not be completed")
+	}
+}
+
+type draftLink struct {
+	PackageID string `json:"packageId"`
+	ReviewURL string `json:"reviewUrl"`
+	Version   int64  `json:"version"`
+}
+
+type draftLinks string
+
+func (base draftLinks) to(draft model.DraftPackage) draftLink {
+	return draftLink{PackageID: draft.ID, Version: draft.Version, ReviewURL: string(base) + "/transaction-draft-packages/" + draft.ID}
 }

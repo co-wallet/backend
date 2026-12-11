@@ -70,6 +70,7 @@ type BankImportMatch struct {
 	Position                             int
 	TransactionID, PackageID, ProposalID string
 	Reason                               string
+	DestinationAccountID                 string
 }
 
 type BankImportRowReview struct {
@@ -100,8 +101,9 @@ type BankImportReconciliation struct {
 }
 
 type BankImportReview struct {
-	Rows           []BankImportRowReview
-	Totals         []BankImportTotals
-	Reconciliation []BankImportReconciliation
-	Proposals      []DraftProposalInput
+	Rows               []BankImportRowReview
+	Totals             []BankImportTotals
+	Reconciliation     []BankImportReconciliation
+	Proposals          []DraftProposalInput
+	EvidenceAccountIDs []string
 }

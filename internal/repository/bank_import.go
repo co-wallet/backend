@@ -7,21 +7,26 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/co-wallet/backend/internal/db"
 	"github.com/co-wallet/backend/internal/model"
 )
 
 type BankImportRepository struct {
-	pool *pgxpool.Pool
+	db db.DBTX
 }
 
 func NewBankImportRepository(pool *pgxpool.Pool) *BankImportRepository {
-	return &BankImportRepository{pool: pool}
+	return &BankImportRepository{db: pool}
+}
+
+func (r *BankImportRepository) WithTx(tx pgx.Tx) *BankImportRepository {
+	return &BankImportRepository{db: tx}
 }
 
 // Candidates reads saved transactions and package proposals in one snapshot so
 // confirming a draft concurrently cannot move an operation between the reads.
 func (r *BankImportRepository) Candidates(ctx context.Context, userID, existingPackageID string, accountIDs []string, dates []time.Time, identities []string) ([]model.BankImportCandidate, error) {
-	rows, err := r.pool.Query(ctx, `
+	rows, err := r.db.Query(ctx, `
 		WITH available_accounts AS (
 			SELECT a.id FROM accounts a
 			WHERE a.deleted_at IS NULL AND (a.owner_id = $1 OR EXISTS (
