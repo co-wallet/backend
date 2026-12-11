@@ -15,8 +15,9 @@ import (
 	"github.com/co-wallet/backend/internal/model"
 )
 
-type accountLister interface {
+type accountReader interface {
 	ListByUser(ctx context.Context, userID string) ([]model.Account, error)
+	ListWithBalances(ctx context.Context, userID, currency string) ([]model.AccountWithBalance, error)
 }
 
 type categoryLister interface {
@@ -37,7 +38,7 @@ type draftPreparer interface {
 }
 
 type Services struct {
-	Accounts   accountLister
+	Accounts   accountReader
 	Categories categoryLister
 	Summaries  summaryReader
 	Costs      costReader

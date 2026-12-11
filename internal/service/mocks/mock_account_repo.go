@@ -270,6 +270,21 @@ func (m *MockaccountUserRepo) EXPECT() *MockaccountUserRepoMockRecorder {
 	return m.recorder
 }
 
+// GetByID mocks base method.
+func (m *MockaccountUserRepo) GetByID(ctx context.Context, id string) (model.User, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetByID", ctx, id)
+	ret0, _ := ret[0].(model.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetByID indicates an expected call of GetByID.
+func (mr *MockaccountUserRepoMockRecorder) GetByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByID", reflect.TypeOf((*MockaccountUserRepo)(nil).GetByID), ctx, id)
+}
+
 // GetByUsername mocks base method.
 func (m *MockaccountUserRepo) GetByUsername(ctx context.Context, username string) (model.User, error) {
 	m.ctrl.T.Helper()
