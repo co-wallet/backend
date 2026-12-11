@@ -73,6 +73,13 @@ type DraftPackage struct {
 	ExpenseCostFilter *ExpenseCostFilter
 	ExpenseCostKey    *string
 	ExpenseCost       *DraftExpenseCostSummary
+	BankImport        *DraftBankImportState
+}
+
+type DraftBankImportState struct {
+	InitialKey string
+	CurrentKey string
+	AccountIDs []string
 }
 
 type DraftExpenseCost struct {

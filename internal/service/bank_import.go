@@ -58,8 +58,8 @@ type bankImportItem struct {
 // Review checks a structured bank submission and returns the selected create
 // proposals for the existing draft workflow. It does not persist any data.
 func (s *BankImportService) Review(ctx context.Context, userID string, req model.BankImportRequest) (model.BankImportReview, error) {
-	if len(req.Rows) == 0 || len(req.Rows) > maxDraftProposals || len(req.Controls) > maxDraftProposals {
-		return model.BankImportReview{}, fmt.Errorf("invalid bank import batch size: %w", apperr.ErrValidation)
+	if err := validateBankImportBatch(req); err != nil {
+		return model.BankImportReview{}, err
 	}
 	if req.ExistingPackageID != "" {
 		id, err := uuid.Parse(req.ExistingPackageID)
@@ -99,7 +99,34 @@ func (s *BankImportService) Review(ctx context.Context, userID string, req model
 		result.Proposals = append(result.Proposals, model.DraftProposalInput{Create: item.create, Diagnostics: diagnostics})
 	}
 	result.Totals, result.Reconciliation = summarizeBankImport(items, controls)
+	result.EvidenceAccountIDs = bankImportEvidence(items)
 	return result, nil
+}
+
+func validateBankImportBatch(req model.BankImportRequest) error {
+	if len(req.Rows) == 0 || len(req.Rows) > maxDraftProposals || len(req.Controls) > maxDraftProposals {
+		return fmt.Errorf("invalid bank import batch size: %w", apperr.ErrValidation)
+	}
+	return nil
+}
+
+func bankImportEvidence(items []bankImportItem) []string {
+	ids := make([]string, 0)
+	for _, item := range items {
+		if item.create != nil {
+			ids = append(ids, item.create.AccountID)
+			if item.create.ToAccountID != nil {
+				ids = append(ids, *item.create.ToAccountID)
+			}
+		}
+		for _, match := range item.Matches {
+			if match.DestinationAccountID != "" {
+				ids = append(ids, match.DestinationAccountID)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 func (s *BankImportService) findCandidates(ctx context.Context, userID, existingPackageID string, items []bankImportItem) ([]model.BankImportCandidate, error) {

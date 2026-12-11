@@ -84,9 +84,12 @@ func newDraftTestFixture(t *testing.T) draftTestFixture {
 	_, err = pool.Exec(t.Context(), `INSERT INTO account_members (account_id, user_id, default_share)
 		VALUES ($1, $3, .5), ($1, $4, .5), ($2, $3, 1)`, shared, personal, owner, other)
 	require.NoError(t, err)
+	drafts := service.NewTransactionDraftService(pool, txRepo, accounts, tags)
+	mcpHandler := newWalletMCP(pool, "https://wallet.example/", service.NewAccountService(pool, accounts, users),
+		service.NewCategoryService(repository.NewCategoryRepository(pool)), drafts)
 	router := newRouter(auth, service.NewUserService(users), nil, nil,
 		service.NewTransactionService(pool, txRepo, accounts, tags), nil, nil, nil, nil, nil, accounts, nil,
-		connections, service.NewTransactionDraftService(pool, txRepo, accounts, tags))
+		connections, drafts, mcpHandler)
 	return draftTestFixture{pool, accounts, router, owner, other, ownerTokens.AccessToken, otherTokens.AccessToken, shared, personal, mcpToken}
 }
 

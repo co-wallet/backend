@@ -52,10 +52,15 @@ type draftWork struct {
 	repo         *repository.TransactionDraftRepository
 	tx           *TransactionService
 	transactions *repository.TransactionRepository
+	bankImport   *BankImportService
 }
 
 func (s *TransactionDraftService) scoped(tx pgx.Tx) draftWork {
-	return draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag), s.txRepo.WithTx(tx)}
+	return draftWork{
+		repo: s.drafts.WithTx(tx), tx: transactionServiceInTx(tx, s.txRepo, s.account, s.tag),
+		transactions: s.txRepo.WithTx(tx),
+		bankImport:   NewBankImportService(s.account.WithTx(tx), repository.NewBankImportRepository(s.pool).WithTx(tx)),
+	}
 }
 
 func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork) (model.DraftPackage, error)) (model.DraftPackage, error) {
@@ -368,6 +373,9 @@ func draftConflictReason(err error) model.DraftConflictReason {
 }
 
 func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
+	if err := w.hideInaccessibleBankImport(ctx, &draft); err != nil {
+		return model.DraftPackage{}, err
+	}
 	accessLost := false
 	evidenceAccess := make(map[string]error)
 	for i := range draft.Proposals {

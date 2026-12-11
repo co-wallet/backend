@@ -129,7 +129,7 @@ func candidateMatchData(c model.BankImportCandidate) importMatchCandidate {
 	if c.ToAccountID != "" && c.ToAmount == 0 {
 		data.toAmount = data.amount
 	}
-	match := model.BankImportMatch{TransactionID: c.TransactionID, PackageID: c.PackageID, ProposalID: c.ProposalID}
+	match := model.BankImportMatch{TransactionID: c.TransactionID, PackageID: c.PackageID, ProposalID: c.ProposalID, DestinationAccountID: c.ToAccountID}
 	return importMatchCandidate{data, match}
 }
 

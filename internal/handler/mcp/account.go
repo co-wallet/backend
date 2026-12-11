@@ -2,12 +2,9 @@ package mcphandler
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/co-wallet/backend/internal/middleware"
 	"github.com/co-wallet/backend/internal/model"
 )
 
@@ -24,24 +21,19 @@ type listAccountsResult struct {
 }
 
 func registerAccountTools(server *mcp.Server, accounts accountLister) {
-	mcp.AddTool(server, &mcp.Tool{
+	registerTool(server, &mcp.Tool{
 		Name:        "list_accounts",
 		Description: "List the co-wallet accounts currently owned by or shared with the connected user.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listAccountsResult, error) {
-		userID := middleware.UserIDFromCtx(ctx)
-		if userID == "" {
-			return nil, listAccountsResult{}, errors.New("MCP connection is required")
-		}
+	}, func(ctx context.Context, userID string, _ struct{}) (listAccountsResult, error) {
 		visible, err := accounts.ListByUser(ctx, userID)
 		if err != nil {
-			slog.ErrorContext(ctx, "list accounts for MCP", "err", err)
-			return nil, listAccountsResult{}, errors.New("could not list accounts")
+			return listAccountsResult{}, err
 		}
 		result := listAccountsResult{Accounts: make([]account, len(visible))}
 		for i, a := range visible {
 			result.Accounts[i] = account{ID: a.ID, Name: a.Name, Currency: a.Currency, AccessMode: a.AccessMode, Kind: a.Kind}
 		}
-		return nil, result, nil
+		return result, nil
 	})
 }

@@ -84,7 +84,7 @@ func TestMCPConnectionLifecycle(t *testing.T) {
 	chimw.DefaultLogger = chimw.RequestLogger(&chimw.DefaultLogFormatter{Logger: log.New(&logs, "", 0), NoColor: true})
 	defer func() { chimw.DefaultLogger = originalLogger }()
 
-	router := newRouter(auth, service.NewUserService(users), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, connections, nil)
+	router := newRouter(auth, service.NewUserService(users), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, connections, nil, nil)
 	mux := http.NewServeMux()
 	mux.Handle("/", router)
 	// The protected transport fixture reuses a session ID across calls.
