@@ -134,13 +134,17 @@ func (s *TransactionDraftService) Get(ctx context.Context, userID, id string) (m
 	if err != nil {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
-	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+	draft, err := s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
 		draft, err := w.repo.Get(ctx, userID, packageID.String(), false)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
 		return w.visible(ctx, draft)
 	})
+	if draft.AppliedAt != nil && draft.ExpenseCostFilter == nil {
+		draft.AppliedTotals = summarizeAppliedDraft(draft.Proposals)
+	}
+	return draft, err
 }
 
 func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, proposalID string, edit model.DraftProposalEdit) (model.DraftPackage, error) {

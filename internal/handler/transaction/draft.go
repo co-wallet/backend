@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/co-wallet/backend/internal/handler/draftview"
 	"github.com/co-wallet/backend/internal/httputil"
 	"github.com/co-wallet/backend/internal/middleware"
 	"github.com/co-wallet/backend/internal/model"
@@ -184,20 +185,7 @@ func (h *DraftHandler) balancePreview(w http.ResponseWriter, r *http.Request) {
 		writeDraftError(w, err)
 		return
 	}
-	result := make([]draftBalanceResponse, len(rows))
-	for i, row := range rows {
-		result[i] = draftBalanceResponse{row.AccountID, row.AccountName, row.Currency, row.Current, row.Change, row.Projected}
-	}
-	httputil.JSONResponse(w, result, http.StatusOK)
-}
-
-type draftBalanceResponse struct {
-	AccountID   string `json:"accountId"`
-	AccountName string `json:"accountName"`
-	Currency    string `json:"currency"`
-	Current     string `json:"current"`
-	Change      string `json:"change"`
-	Projected   string `json:"projected"`
+	httputil.JSONResponse(w, draftview.Balances(rows), http.StatusOK)
 }
 
 type draftSummaryResponse struct {
@@ -251,13 +239,6 @@ func draftSnapshot(tx *model.Transaction) *TransactionResponse {
 	return &resp
 }
 
-func draftDiagnostics(raw json.RawMessage) json.RawMessage {
-	if string(raw) == "null" {
-		return nil
-	}
-	return raw
-}
-
 func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err error) {
 	if err != nil {
 		writeDraftError(w, err)
@@ -267,12 +248,12 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 	for i, p := range draft.Proposals {
 		proposals[i] = draftProposalResponse{
 			ID: p.ID, Kind: p.Kind, Status: p.Status, Conflict: p.Conflict, ExpectedRevision: p.Change.ExpectedRevision,
-			Diagnostics: proposalDiagnostics(p), Before: draftSnapshot(p.Before), After: draftSnapshot(p.After),
+			Diagnostics: draftview.ProposalDiagnostics(p), Before: draftSnapshot(p.Before), After: draftSnapshot(p.After),
 			AppliedTransactionID: p.AppliedTransactionID,
 		}
 	}
 	httputil.JSONResponse(w, draftResponse{
-		draftSummaryResponse: toDraftSummary(draft.DraftPackageSummary), Diagnostics: packageDiagnostics(draft), Proposals: proposals,
+		draftSummaryResponse: toDraftSummary(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft), Proposals: proposals,
 		BankRowsEditable: draft.AppliedAt == nil && draft.BankImport != nil && draft.BankImport.Submission != nil && len(draft.Diagnostics) > 0,
 	}, status)
 }

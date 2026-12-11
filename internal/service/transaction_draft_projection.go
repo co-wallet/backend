@@ -54,10 +54,7 @@ func appendDraftBalanceChanges(changes []model.DraftBalanceChange, tx *model.Tra
 	}
 	changes = append(changes, model.DraftBalanceChange{AccountID: tx.AccountID, Date: tx.Date, Amount: direction * amount})
 	if tx.Type == model.TransactionTypeTransfer && tx.ToAccountID != nil {
-		destinationAmount := tx.Amount
-		if tx.ToAmount != nil {
-			destinationAmount = *tx.ToAmount
-		}
+		destinationAmount := draftTransferCreditAmount(tx)
 		changes = append(changes, model.DraftBalanceChange{AccountID: *tx.ToAccountID, Date: tx.Date, Amount: direction * destinationAmount})
 	}
 	return changes

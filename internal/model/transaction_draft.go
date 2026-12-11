@@ -70,10 +70,18 @@ type DraftPackage struct {
 	DraftPackageSummary
 	Diagnostics       json.RawMessage
 	Proposals         []DraftProposal
+	AppliedTotals     []DraftAppliedTotal
 	ExpenseCostFilter *ExpenseCostFilter
 	ExpenseCostKey    *string
 	ExpenseCost       *DraftExpenseCostSummary
 	BankImport        *DraftBankImportState
+}
+
+type DraftAppliedTotal struct {
+	Currency string
+	Type     string
+	Count    int
+	Amount   string
 }
 
 type DraftBankImportState struct {
