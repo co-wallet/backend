@@ -1,0 +1,70 @@
+package transactionhandler
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/co-wallet/backend/internal/apperr"
+	"github.com/co-wallet/backend/internal/httputil"
+	"github.com/co-wallet/backend/internal/middleware"
+	"github.com/co-wallet/backend/internal/model"
+)
+
+type draftBankRowRequest struct {
+	AccountID                string                `json:"accountId"`
+	Date                     string                `json:"date"`
+	Type                     model.TransactionType `json:"type"`
+	SignedAmount             *float64              `json:"signedAmount"`
+	Currency                 string                `json:"currency"`
+	ToAccountID              string                `json:"toAccountId"`
+	ToCurrency               string                `json:"toCurrency"`
+	ToAmount                 *float64              `json:"toAmount"`
+	Description              string                `json:"description"`
+	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate"`
+}
+
+func (r *draftBankRowRequest) row() *model.BankImportRow {
+	if r == nil {
+		return nil
+	}
+	// Нераспознанная дата остаётся предупреждением при повторной сверке.
+	date, _ := time.Parse(time.DateOnly, r.Date)
+	return &model.BankImportRow{
+		AccountID: r.AccountID, Date: date, Type: r.Type, SignedAmount: r.SignedAmount, Currency: r.Currency,
+		ToAccountID: r.ToAccountID, ToCurrency: r.ToCurrency, ToAmount: r.ToAmount, Description: r.Description,
+		IncludePossibleDuplicate: r.IncludePossibleDuplicate,
+	}
+}
+
+func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
+	position, err := strconv.Atoi(chi.URLParam(r, "position"))
+	if err != nil {
+		httputil.HandleServiceError(w, apperr.ErrNotFound)
+		return
+	}
+	var input struct {
+		Version  int64                `json:"version"`
+		Row      *draftBankRowRequest `json:"row"`
+		Excluded *bool                `json:"excluded"`
+	}
+	if !decodeDraft(w, r, &input) {
+		return
+	}
+	edit := model.BankImportRowEdit{Version: input.Version, Position: position, Row: input.Row.row(), Excluded: input.Excluded}
+	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
+	writeDraft(w, result, http.StatusOK, err)
+}
+
+func (h *DraftHandler) refreshExpenseCost(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Version int64 `json:"version"`
+	}
+	if !decodeDraft(w, r, &input) {
+		return
+	}
+	result, err := h.drafts.RefreshExpenseCost(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), input.Version)
+	writeDraft(w, result, http.StatusOK, err)
+}

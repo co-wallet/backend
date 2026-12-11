@@ -20,6 +20,8 @@ import (
 type draftService interface {
 	Create(context.Context, string, string, json.RawMessage, []model.DraftProposalInput) (model.DraftPackage, error)
 	PrepareExpenseCost(context.Context, string, model.ExpenseCostFilter) (model.DraftPackage, error)
+	RefreshExpenseCost(context.Context, string, string, int64) (model.DraftPackage, error)
+	EditBankImportRow(context.Context, string, string, model.BankImportRowEdit) (model.DraftPackage, error)
 	List(context.Context, string, int) ([]model.DraftPackageSummary, error)
 	Get(context.Context, string, string) (model.DraftPackage, error)
 	EditProposal(context.Context, string, string, string, model.DraftProposalEdit) (model.DraftPackage, error)
@@ -40,6 +42,8 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Post("/expense-cost", h.prepareExpenseCost)
 	r.Get("/{packageID}", h.get)
 	r.Patch("/{packageID}/proposals/{proposalID}", h.edit)
+	r.Patch("/{packageID}/bank-rows/{position}", h.editBankRow)
+	r.Post("/{packageID}/refresh-expense-cost", h.refreshExpenseCost)
 	r.Post("/{packageID}/confirm", h.confirm)
 	r.Post("/{packageID}/balance-preview", h.balancePreview)
 }
@@ -221,8 +225,9 @@ type draftProposalResponse struct {
 
 type draftResponse struct {
 	draftSummaryResponse
-	Diagnostics any                     `json:"diagnostics,omitempty"`
-	Proposals   []draftProposalResponse `json:"proposals"`
+	BankRowsEditable bool                    `json:"bankRowsEditable,omitempty"`
+	Diagnostics      any                     `json:"diagnostics,omitempty"`
+	Proposals        []draftProposalResponse `json:"proposals"`
 }
 
 type proposalConflictResponse struct {
@@ -266,7 +271,10 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 			AppliedTransactionID: p.AppliedTransactionID,
 		}
 	}
-	httputil.JSONResponse(w, draftResponse{toDraftSummary(draft.DraftPackageSummary), packageDiagnostics(draft), proposals}, status)
+	httputil.JSONResponse(w, draftResponse{
+		draftSummaryResponse: toDraftSummary(draft.DraftPackageSummary), Diagnostics: packageDiagnostics(draft), Proposals: proposals,
+		BankRowsEditable: draft.AppliedAt == nil && draft.BankImport != nil && draft.BankImport.Submission != nil && len(draft.Diagnostics) > 0,
+	}, status)
 }
 
 func writeDraftError(w http.ResponseWriter, err error) {
