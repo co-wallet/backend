@@ -51,13 +51,14 @@ type testDraft struct {
 }
 
 type testDraftTransaction struct {
-	ID           string
-	Amount       float64
-	Revision     int64
-	Description  *string
-	ExchangeRate *float64
-	Tags         []struct{ Name string }
-	Shares       []struct{ Amount float64 }
+	ID                    string
+	Amount                float64
+	Revision              int64
+	Description           *string
+	ExchangeRate          *float64
+	DefaultCurrencyAmount *float64
+	Tags                  []struct{ Name string }
+	Shares                []struct{ Amount float64 }
 }
 
 func newDraftTestFixture(t *testing.T) draftTestFixture {

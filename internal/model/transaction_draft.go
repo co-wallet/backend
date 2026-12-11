@@ -22,7 +22,11 @@ const (
 	DraftStale         DraftConflictReason = "stale_transaction"
 	DraftInvalid       DraftConflictReason = "invalid_proposal"
 	DraftNotPending    DraftConflictReason = "not_pending"
+	DraftCostStale     DraftConflictReason = "stale_cost_basis"
+	DraftCostBusy      DraftConflictReason = "cost_history_busy"
 )
+
+const ExpenseCostDraftSource = "expense_cost_recalculation"
 
 type DraftProposalInput struct {
 	TransactionID    string
@@ -49,6 +53,7 @@ type DraftProposal struct {
 	Before               *Transaction
 	After                *Transaction
 	AppliedTransactionID string
+	ExpenseCost          *DraftExpenseCost
 }
 
 type DraftPackageSummary struct {
@@ -63,8 +68,31 @@ type DraftPackageSummary struct {
 
 type DraftPackage struct {
 	DraftPackageSummary
-	Diagnostics json.RawMessage
-	Proposals   []DraftProposal
+	Diagnostics       json.RawMessage
+	Proposals         []DraftProposal
+	ExpenseCostFilter *ExpenseCostFilter
+	ExpenseCostKey    *string
+	ExpenseCost       *DraftExpenseCostSummary
+}
+
+type DraftExpenseCost struct {
+	Calculation        ExpenseCost
+	EvidenceAccountIDs []string
+	Unchanged          bool
+}
+
+type DraftExpenseCostSummary struct {
+	BaseCurrency string
+	Proposed     DraftExpenseCostTotals
+	Applied      DraftExpenseCostTotals
+}
+
+type DraftExpenseCostTotals struct {
+	Count                   int
+	WithoutComparableBefore int
+	After                   string
+	ComparableBefore        string
+	ComparableChange        string
 }
 
 type DraftBalanceChange struct {
