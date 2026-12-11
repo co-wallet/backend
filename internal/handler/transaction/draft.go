@@ -19,6 +19,7 @@ import (
 
 type draftService interface {
 	Create(context.Context, string, string, json.RawMessage, []model.DraftProposalInput) (model.DraftPackage, error)
+	PrepareExpenseCost(context.Context, string, model.ExpenseCostFilter) (model.DraftPackage, error)
 	List(context.Context, string, int) ([]model.DraftPackageSummary, error)
 	Get(context.Context, string, string) (model.DraftPackage, error)
 	EditProposal(context.Context, string, string, string, model.DraftProposalEdit) (model.DraftPackage, error)
@@ -36,6 +37,7 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Use(noStoreDraft)
 	r.Get("/", h.list)
 	r.Post("/", h.create)
+	r.Post("/expense-cost", h.prepareExpenseCost)
 	r.Get("/{packageID}", h.get)
 	r.Patch("/{packageID}/proposals/{proposalID}", h.edit)
 	r.Post("/{packageID}/confirm", h.confirm)
@@ -211,7 +213,7 @@ type draftProposalResponse struct {
 	Status               model.DraftProposalStatus `json:"status"`
 	Conflict             model.DraftConflictReason `json:"conflict,omitempty"`
 	ExpectedRevision     *int64                    `json:"expectedRevision,omitempty"`
-	Diagnostics          json.RawMessage           `json:"diagnostics,omitempty"`
+	Diagnostics          any                       `json:"diagnostics,omitempty"`
 	Before               *TransactionResponse      `json:"before"`
 	After                *TransactionResponse      `json:"after"`
 	AppliedTransactionID string                    `json:"appliedTransactionId,omitempty"`
@@ -219,7 +221,7 @@ type draftProposalResponse struct {
 
 type draftResponse struct {
 	draftSummaryResponse
-	Diagnostics json.RawMessage         `json:"diagnostics,omitempty"`
+	Diagnostics any                     `json:"diagnostics,omitempty"`
 	Proposals   []draftProposalResponse `json:"proposals"`
 }
 
@@ -260,11 +262,11 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 	for i, p := range draft.Proposals {
 		proposals[i] = draftProposalResponse{
 			ID: p.ID, Kind: p.Kind, Status: p.Status, Conflict: p.Conflict, ExpectedRevision: p.Change.ExpectedRevision,
-			Diagnostics: draftDiagnostics(p.Change.Diagnostics), Before: draftSnapshot(p.Before), After: draftSnapshot(p.After),
+			Diagnostics: proposalDiagnostics(p), Before: draftSnapshot(p.Before), After: draftSnapshot(p.After),
 			AppliedTransactionID: p.AppliedTransactionID,
 		}
 	}
-	httputil.JSONResponse(w, draftResponse{toDraftSummary(draft.DraftPackageSummary), draftDiagnostics(draft.Diagnostics), proposals}, status)
+	httputil.JSONResponse(w, draftResponse{toDraftSummary(draft.DraftPackageSummary), packageDiagnostics(draft), proposals}, status)
 }
 
 func writeDraftError(w http.ResponseWriter, err error) {

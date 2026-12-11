@@ -27,23 +27,25 @@ func (r *TransactionDraftRepository) WithTx(tx pgx.Tx) *TransactionDraftReposito
 
 func (r *TransactionDraftRepository) Create(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals, expense_cost_filter, expense_cost_key)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, version, created_at, updated_at`,
-		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals,
+		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals, draft.ExpenseCostFilter, draft.ExpenseCostKey,
 	).Scan(&draft.ID, &draft.Version, &draft.CreatedAt, &draft.UpdatedAt)
 	return draft, err
 }
 
 func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id string, forUpdate bool) (model.DraftPackage, error) {
-	query := `SELECT id, author_id, source, version, created_at, updated_at, applied_at, diagnostics, proposals
+	query := `SELECT id, author_id, source, version, created_at, updated_at, applied_at, diagnostics, proposals,
+		expense_cost_filter, expense_cost_key
 		FROM transaction_draft_packages WHERE author_id = $1 AND id = $2`
 	if forUpdate {
 		query += " FOR UPDATE"
 	}
 	var draft model.DraftPackage
 	err := r.db.QueryRow(ctx, query, authorID, id).Scan(&draft.ID, &draft.AuthorID, &draft.Source, &draft.Version,
-		&draft.CreatedAt, &draft.UpdatedAt, &draft.AppliedAt, &draft.Diagnostics, &draft.Proposals)
+		&draft.CreatedAt, &draft.UpdatedAt, &draft.AppliedAt, &draft.Diagnostics, &draft.Proposals,
+		&draft.ExpenseCostFilter, &draft.ExpenseCostKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}

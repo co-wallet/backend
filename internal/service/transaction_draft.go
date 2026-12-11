@@ -49,12 +49,13 @@ func NewTransactionDraftService(pool *pgxpool.Pool, transactions *repository.Tra
 }
 
 type draftWork struct {
-	repo *repository.TransactionDraftRepository
-	tx   *TransactionService
+	repo         *repository.TransactionDraftRepository
+	tx           *TransactionService
+	transactions *repository.TransactionRepository
 }
 
 func (s *TransactionDraftService) scoped(tx pgx.Tx) draftWork {
-	return draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag)}
+	return draftWork{s.drafts.WithTx(tx), transactionServiceInTx(tx, s.txRepo, s.account, s.tag), s.txRepo.WithTx(tx)}
 }
 
 func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork) (model.DraftPackage, error)) (model.DraftPackage, error) {
@@ -72,7 +73,7 @@ func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork)
 
 func (s *TransactionDraftService) Create(ctx context.Context, userID, source string, diagnostics json.RawMessage, inputs []model.DraftProposalInput) (model.DraftPackage, error) {
 	source = strings.TrimSpace(source)
-	if source == "" || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
+	if source == "" || source == model.ExpenseCostDraftSource || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
 		return model.DraftPackage{}, fmt.Errorf("invalid package source: %w", apperr.ErrValidation)
 	}
 	if len(inputs) == 0 || len(inputs) > maxDraftProposals || !validDraftDiagnostics(diagnostics) {
@@ -163,6 +164,20 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 			return model.DraftPackage{}, apperr.ErrNotFound
 		}
 		p := &draft.Proposals[i]
+		if draft.ExpenseCostFilter != nil {
+			if p.Kind != "update" || edit.Create != nil || edit.Update != nil || edit.Diagnostics != nil {
+				return model.DraftPackage{}, fmt.Errorf("recalculate the expense cost to change this proposal: %w", apperr.ErrValidation)
+			}
+			p.Status = model.DraftPending
+			if *edit.Excluded {
+				p.Status = model.DraftExcluded
+			}
+			draft, err = w.repo.Save(ctx, draft, false)
+			if err != nil {
+				return model.DraftPackage{}, err
+			}
+			return w.visible(ctx, draft)
+		}
 		if (edit.Create != nil && p.Kind != "create") || (edit.Update != nil && p.Kind != "update") {
 			return model.DraftPackage{}, fmt.Errorf("proposal kind cannot change: %w", apperr.ErrValidation)
 		}
@@ -231,7 +246,9 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 			p := &draft.Proposals[i]
 			var applied model.Transaction
 			var err error
-			if p.Change.Create != nil {
+			if draft.ExpenseCostFilter != nil {
+				applied, err = w.transactions.UpdateExpenseBaseAmount(ctx, *p.After)
+			} else if p.Change.Create != nil {
 				applied, err = w.tx.writeCreate(ctx, userID, *p.After, draftTagNames(p.After.Tags))
 			} else {
 				tags := p.Change.Update.Tags
@@ -266,6 +283,9 @@ func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackag
 		return nil, err
 	}
 	order := draftPreparationOrder(draft.Proposals, selected)
+	if draft.ExpenseCostFilter != nil {
+		return w.prepareExpenseCostSelection(ctx, draft, order)
+	}
 	conflict := &DraftConfirmationConflict{}
 	for _, i := range order {
 		p := &draft.Proposals[i]
@@ -349,11 +369,13 @@ func draftConflictReason(err error) model.DraftConflictReason {
 
 func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
 	accessLost := false
+	evidenceAccess := make(map[string]error)
 	for i := range draft.Proposals {
 		p := &draft.Proposals[i]
 		err := w.requireSnapshotAccess(ctx, draft.AuthorID, *p)
 		if errors.Is(err, apperr.ErrForbidden) {
 			p.Before, p.After, p.AppliedTransactionID, p.Change = nil, nil, "", model.DraftProposalInput{}
+			p.ExpenseCost = nil
 			p.Conflict = model.DraftAccessChanged
 			accessLost = true
 			if p.Status == model.DraftPending {
@@ -363,6 +385,26 @@ func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model
 		}
 		if err != nil {
 			return model.DraftPackage{}, err
+		}
+		if p.ExpenseCost != nil {
+			for _, accountID := range p.ExpenseCost.EvidenceAccountIDs {
+				err, checked := evidenceAccess[accountID]
+				if !checked {
+					err = w.requireAccount(ctx, draft.AuthorID, accountID)
+					evidenceAccess[accountID] = err
+				}
+				if errors.Is(err, apperr.ErrForbidden) {
+					p.ExpenseCost, p.After = nil, nil
+					p.Conflict = model.DraftAccessChanged
+					if p.Status == model.DraftPending {
+						p.Status = model.DraftConflict
+					}
+					break
+				}
+				if err != nil {
+					return model.DraftPackage{}, err
+				}
+			}
 		}
 		if p.Status == model.DraftPending && p.Change.ExpectedRevision != nil {
 			revision, err := w.repo.TransactionRevision(ctx, p.Change.TransactionID)
@@ -379,6 +421,9 @@ func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model
 		for i := range draft.Proposals {
 			draft.Proposals[i].Change.Diagnostics = nil
 		}
+	}
+	if draft.ExpenseCostFilter != nil {
+		draft.ExpenseCost = summarizeDraftExpenseCost(draft.Proposals)
 	}
 	return draft, nil
 }
