@@ -86,12 +86,13 @@ func (r *TransactionRepository) getByID(ctx context.Context, id, lock string) (m
 	err := r.db.QueryRow(ctx, `
 		SELECT id, account_id, to_account_id, to_amount, type, amount, currency, exchange_rate,
 		       default_currency, default_currency_amount,
-		       category_id, description, date, created_by, created_at, updated_at, revision
+		       category_id, (SELECT c.name FROM categories c WHERE c.id = transactions.category_id),
+		       description, date, created_by, created_at, updated_at, revision
 		FROM transactions WHERE id = $1`+lock, id,
 	).Scan(
 		&tx.ID, &tx.AccountID, &tx.ToAccountID, &tx.ToAmount, &tx.Type, &tx.Amount, &tx.Currency, &tx.ExchangeRate,
 		&tx.DefaultCurrency, &tx.DefaultCurrencyAmount,
-		&tx.CategoryID, &tx.Description, &tx.Date, &tx.CreatedBy,
+		&tx.CategoryID, &tx.CategoryName, &tx.Description, &tx.Date, &tx.CreatedBy,
 		&tx.CreatedAt, &tx.UpdatedAt, &tx.Revision,
 	)
 	if isNoRows(err) {
@@ -112,11 +113,11 @@ func (r *TransactionRepository) getByID(ctx context.Context, id, lock string) (m
 }
 
 func (r *TransactionRepository) List(ctx context.Context, userID string, f model.TransactionFilter) ([]model.Transaction, error) {
-	args := []any{userID}
+	args := []any{userID, f.Search}
 	q := `
 		SELECT DISTINCT t.id, t.account_id, t.to_account_id, t.to_amount, t.type, t.amount, t.currency,
 		       t.exchange_rate, t.default_currency, t.default_currency_amount,
-		       t.category_id, t.description, t.date,
+		       t.category_id, (SELECT c.name FROM categories c WHERE c.id = t.category_id), t.description, t.date,
 		       t.created_by, t.created_at, t.updated_at, t.revision,
 		       NOT (a.owner_id = $1 OR EXISTS (SELECT 1 FROM account_members am WHERE am.account_id = a.id AND am.user_id = $1))
 		FROM transactions t
@@ -129,9 +130,10 @@ func (r *TransactionRepository) List(ctx context.Context, userID string, f model
 		        a2.owner_id = $1
 		        OR EXISTS (SELECT 1 FROM account_members am WHERE am.account_id = t.to_account_id AND am.user_id = $1)
 		    ))
-		)`
+		)
+		AND ($2 = '' OR strpos(lower(t.description), lower($2)) > 0)`
 
-	n := 2
+	n := 3
 	if len(f.AccountIDs) > 0 {
 		q += fmt.Sprintf(" AND (t.account_id = ANY($%d) OR t.to_account_id = ANY($%d))", n, n)
 		args = append(args, f.AccountIDs)
@@ -209,7 +211,7 @@ func (r *TransactionRepository) List(ctx context.Context, userID string, f model
 		if err := rows.Scan(
 			&tx.ID, &tx.AccountID, &tx.ToAccountID, &tx.ToAmount, &tx.Type, &tx.Amount, &tx.Currency,
 			&tx.ExchangeRate, &tx.DefaultCurrency, &tx.DefaultCurrencyAmount,
-			&tx.CategoryID, &tx.Description, &tx.Date,
+			&tx.CategoryID, &tx.CategoryName, &tx.Description, &tx.Date,
 			&tx.CreatedBy, &tx.CreatedAt, &tx.UpdatedAt, &tx.Revision, &tx.ReadOnly,
 		); err != nil {
 			return nil, err

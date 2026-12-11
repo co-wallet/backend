@@ -32,8 +32,10 @@ func TestMCPServer(t *testing.T) {
 	otherSession, err := auth.IssueTokens(model.User{ID: otherID})
 	require.NoError(t, err)
 
+	txRepo := repository.NewTransactionRepository(pool)
+	tags := repository.NewTagRepository(pool)
 	mcpHandler := newWalletMCP(pool, "https://wallet.example", accountSvc, service.NewCategoryService(repository.NewCategoryRepository(pool)),
-		service.NewTransactionDraftService(pool, repository.NewTransactionRepository(pool), accounts, repository.NewTagRepository(pool)))
+		service.NewTransactionDraftService(pool, txRepo, accounts, tags), service.NewTransactionService(pool, txRepo, accounts, tags))
 	server := httptest.NewServer(newRouter(auth, service.NewUserService(users), accountSvc, nil, nil, nil, nil,
 		nil, nil, nil, accounts, nil, connections, nil, mcpHandler))
 	t.Cleanup(server.Close)
@@ -100,8 +102,8 @@ func TestMCPServer(t *testing.T) {
 		require.NotNil(t, tool.InputSchema)
 		require.NotNil(t, tool.OutputSchema)
 	}
-	require.Len(t, annotations, 7)
-	for _, name := range []string{toolName, accountBalancesTool, categoriesTool, summaryTool, costTool} {
+	require.Len(t, annotations, 9)
+	for _, name := range []string{toolName, accountBalancesTool, categoriesTool, summaryTool, costTool, listTransactionsTool, getTransactionTool} {
 		require.Contains(t, annotations, name)
 		require.True(t, annotations[name].ReadOnlyHint)
 	}
