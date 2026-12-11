@@ -16,6 +16,11 @@ type AccountRepository struct {
 	db db.DBTX
 }
 
+const visibleAccount = `a.deleted_at IS NULL
+	AND (a.owner_id = $1 OR EXISTS (
+		SELECT 1 FROM account_members acl WHERE acl.account_id = a.id AND acl.user_id = $1
+	))`
+
 func NewAccountRepository(pool *pgxpool.Pool) *AccountRepository {
 	return &AccountRepository{db: pool}
 }
@@ -33,10 +38,7 @@ func (r *AccountRepository) ListByUser(ctx context.Context, userID string) ([]mo
 		       a.created_at, a.updated_at, a.accept_transfers
 		FROM accounts a
 		LEFT JOIN account_order ao ON ao.account_id = a.id AND ao.user_id = $1
-		WHERE a.deleted_at IS NULL
-		  AND (a.owner_id = $1 OR EXISTS (
-		      SELECT 1 FROM account_members am WHERE am.account_id = a.id AND am.user_id = $1
-		  ))
+		WHERE `+visibleAccount+`
 		ORDER BY ao.position NULLS LAST, a.created_at, a.id`, userID)
 	if err != nil {
 		return nil, err
@@ -143,27 +145,28 @@ func (r *AccountRepository) SoftDelete(ctx context.Context, id string) error {
 
 // Members
 
-func (r *AccountRepository) GetMembers(ctx context.Context, accountID string) ([]model.AccountMember, error) {
+func (r *AccountRepository) GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT am.account_id, am.user_id, u.username, am.default_share
-		FROM account_members am
-		JOIN users u ON u.id = am.user_id
-		WHERE am.account_id = $1
-		ORDER BY u.username`, accountID)
+		SELECT a.id, COALESCE(am.user_id::text, ''), COALESCE(u.username, ''), COALESCE(am.default_share, 0)
+		FROM accounts a
+		LEFT JOIN (account_members am JOIN users u ON u.id = am.user_id) ON am.account_id = a.id
+		WHERE a.id = $2 AND `+visibleAccount+`
+		ORDER BY u.username`, userID, accountID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var members []model.AccountMember
-	for rows.Next() {
-		var m model.AccountMember
-		if err = rows.Scan(&m.AccountID, &m.UserID, &m.Username, &m.DefaultShare); err != nil {
-			return nil, err
-		}
-		members = append(members, m)
+	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[model.AccountMember])
+	if err != nil {
+		return nil, err
 	}
-	return members, rows.Err()
+	if len(members) == 0 {
+		return nil, apperr.ErrNotFound
+	}
+	// LEFT JOIN preserves an accessible account even when it has no member rows.
+	if members[0].UserID == "" {
+		return []model.AccountMember{}, nil
+	}
+	return members, nil
 }
 
 func (r *AccountRepository) AddMember(ctx context.Context, m model.AccountMember) error {

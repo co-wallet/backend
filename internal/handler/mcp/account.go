@@ -34,6 +34,14 @@ type accountBalancesResult struct {
 	Accounts []accountWithBalance `json:"accounts"`
 }
 
+type accountMembersInput struct {
+	AccountID string `json:"accountId" jsonschema:"Account UUID from list_accounts."`
+}
+
+type accountMembersResult struct {
+	Members []accounthandler.MemberResponse `json:"members"`
+}
+
 func toAccount(a model.Account) account {
 	return account{ID: a.ID, Name: a.Name, Currency: a.Currency, AccessMode: a.AccessMode, Kind: a.Kind}
 }
@@ -71,5 +79,20 @@ func registerAccountTools(server *mcp.Server, accounts accountReader) {
 			}
 		}
 		return result, nil
+	})
+	registerTool(server, &mcp.Tool{
+		Name:        "list_account_members",
+		Description: "List members and their current default shares for an account accessible to the connected user. A share of 1 means 100 percent.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, userID string, input accountMembersInput) (accountMembersResult, error) {
+		id, err := parseToolUUID("accountId", input.AccountID)
+		if err != nil {
+			return accountMembersResult{}, err
+		}
+		members, err := accounts.GetMembers(ctx, userID, id)
+		if err != nil {
+			return accountMembersResult{}, err
+		}
+		return accountMembersResult{Members: accounthandler.MemberResponses(members)}, nil
 	})
 }

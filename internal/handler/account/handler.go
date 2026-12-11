@@ -22,7 +22,7 @@ type accountService interface {
 	AddMember(ctx context.Context, accountID, username string, share float64) ([]model.AccountMember, error)
 	UpdateMember(ctx context.Context, accountID, memberUserID string, share float64) ([]model.AccountMember, error)
 	RemoveMember(ctx context.Context, requesterID, accountID, memberUserID string) error
-	GetMembers(ctx context.Context, accountID string) ([]model.AccountMember, error)
+	GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error)
 }
 
 type userSource interface {

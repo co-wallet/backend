@@ -63,7 +63,7 @@ func toAccountResponse(a model.Account) AccountResponse {
 
 func toAccountResponseWithMembers(a model.Account, members []model.AccountMember) AccountResponse {
 	resp := toAccountResponse(a)
-	resp.Members = toMemberResponses(members)
+	resp.Members = MemberResponses(members)
 	return resp
 }
 
@@ -76,7 +76,7 @@ func toMemberResponse(m model.AccountMember) MemberResponse {
 	}
 }
 
-func toMemberResponses(members []model.AccountMember) []MemberResponse {
+func MemberResponses(members []model.AccountMember) []MemberResponse {
 	out := make([]MemberResponse, len(members))
 	for i, m := range members {
 		out[i] = toMemberResponse(m)

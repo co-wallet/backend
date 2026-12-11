@@ -29,7 +29,7 @@ type accountRepo interface {
 	Update(ctx context.Context, a model.Account) (model.Account, error)
 	SoftDelete(ctx context.Context, id string) error
 	HasTransactions(ctx context.Context, accountID string) (bool, error)
-	GetMembers(ctx context.Context, accountID string) ([]model.AccountMember, error)
+	GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error)
 	AddMember(ctx context.Context, m model.AccountMember) error
 	UpdateMemberShare(ctx context.Context, accountID, userID string, share float64) error
 	RemoveMember(ctx context.Context, accountID, userID string) error
@@ -306,8 +306,8 @@ func (s *AccountService) RemoveMember(_ context.Context, _, _, _ string) error {
 	return immutableAccountError()
 }
 
-func (s *AccountService) GetMembers(ctx context.Context, accountID string) ([]model.AccountMember, error) {
-	return s.accounts.GetMembers(ctx, accountID)
+func (s *AccountService) GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error) {
+	return s.accounts.GetMembers(ctx, userID, accountID)
 }
 
 func (s *AccountService) ListTransferAccounts(ctx context.Context, username string) ([]model.TransferAccount, error) {

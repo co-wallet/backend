@@ -25,5 +25,6 @@ type CurrencyPatch struct {
 // CurrencyWithRate is returned by services — active currency with rate relative to USD.
 type CurrencyWithRate struct {
 	Currency
-	RateToUSD float64
+	RateToUSD     float64
+	RateFetchedAt *time.Time
 }

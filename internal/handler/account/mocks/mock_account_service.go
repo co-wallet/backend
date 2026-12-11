@@ -101,18 +101,18 @@ func (mr *MockaccountServiceMockRecorder) GetByID(ctx, accountID any) *gomock.Ca
 }
 
 // GetMembers mocks base method.
-func (m *MockaccountService) GetMembers(ctx context.Context, accountID string) ([]model.AccountMember, error) {
+func (m *MockaccountService) GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetMembers", ctx, accountID)
+	ret := m.ctrl.Call(m, "GetMembers", ctx, userID, accountID)
 	ret0, _ := ret[0].([]model.AccountMember)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetMembers indicates an expected call of GetMembers.
-func (mr *MockaccountServiceMockRecorder) GetMembers(ctx, accountID any) *gomock.Call {
+func (mr *MockaccountServiceMockRecorder) GetMembers(ctx, userID, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMembers", reflect.TypeOf((*MockaccountService)(nil).GetMembers), ctx, accountID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMembers", reflect.TypeOf((*MockaccountService)(nil).GetMembers), ctx, userID, accountID)
 }
 
 // ListAvailableTransferAccounts mocks base method.

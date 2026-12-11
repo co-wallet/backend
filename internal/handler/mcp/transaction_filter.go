@@ -5,8 +5,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/co-wallet/backend/internal/apperr"
 	"github.com/co-wallet/backend/internal/model"
 )
@@ -64,7 +62,7 @@ func (in transactionHistoryFilter) parseIDs(filter *model.TransactionFilter) err
 		{"tagIds", in.TagIDs, &filter.TagIDs},
 	} {
 		for _, raw := range item.raw {
-			id, err := parseTransactionHistoryID(item.name, raw)
+			id, err := parseToolUUID(item.name, raw)
 			if err != nil {
 				return err
 			}
@@ -72,14 +70,6 @@ func (in transactionHistoryFilter) parseIDs(filter *model.TransactionFilter) err
 		}
 	}
 	return nil
-}
-
-func parseTransactionHistoryID(field, raw string) (string, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("%s must contain valid UUIDs: %w", field, apperr.ErrValidation)
-	}
-	return id.String(), nil
 }
 
 func (in transactionHistoryFilter) pagination() (int, int, error) {
