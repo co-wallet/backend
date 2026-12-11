@@ -34,24 +34,19 @@ func matchBankImportRows(items []bankImportItem, saved []model.BankImportCandida
 	}
 	for i := range items {
 		item := &items[i]
+		item.Status = model.BankImportNeedsClarification
+		if item.create != nil {
+			item.match(batch, candidates, items)
+		}
 		switch {
 		case item.state.AppliedProposalID != "":
 			item.Status = model.BankImportApplied
-			continue
 		case item.state.Decision == model.BankImportExclude:
 			item.Status = model.BankImportExcluded
 			item.Reasons = append(item.Reasons, "excluded_by_user")
-			continue
 		case item.state.Decision == model.BankImportLegacyReview:
-			item.Status = model.BankImportNeedsClarification
 			item.Reasons = append(item.Reasons, "legacy_exclusion_needs_decision")
-			continue
 		}
-		if item.create == nil {
-			item.Status = model.BankImportNeedsClarification
-			continue
-		}
-		item.match(batch, candidates, items)
 	}
 }
 
@@ -76,6 +71,11 @@ func (i *bankImportItem) match(batch, saved []importMatchCandidate, items []bank
 		} else if reason != "" && !other.blocked() && (other.state.AppliedProposalID != "" || candidate.Position < i.Position) {
 			possible = appendImportMatch(possible, candidate, reason)
 		}
+	}
+	// Reconciliation covers the entire statement, including applied and
+	// excluded rows. Match the submitted source before applying review decisions.
+	if i.state.AppliedProposalID != "" || i.blocked() {
+		return
 	}
 	var accounted []model.BankImportMatch
 	for _, candidate := range saved {

@@ -190,11 +190,14 @@ func TestBankImportExactRowsInOneSelectionConflict(t *testing.T) {
 	session := connectFinancialMCP(t, f, f.ownerID)
 	row := map[string]any{"accountId": f.shared, "currency": "RUB", "date": "2026-12-11", "type": "expense",
 		"signedAmount": -45, "bank": "Example", "bankOperationId": "source-45"}
-	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{"rows": []any{row, row}})
+	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{"rows": []any{row, row},
+		"controls": []map[string]any{{"currency": "RUB", "type": "expense", "amount": "45"}}})
 	path := draftPath + "/" + link.PackageID
 	require.Equal(t, model.BankImportAlreadyAccounted, bankRows(t, link.Review).Rows[1].Status)
-	var restored, applied testDraft
-	f.call(t, http.MethodPatch, path+"/bank-rows/2", f.ownerToken, map[string]any{"version": link.Version, "excluded": false}, http.StatusOK, &restored)
+	var excluded, restored, applied testDraft
+	f.call(t, http.MethodPatch, path+"/bank-rows/2", f.ownerToken, map[string]any{"version": link.Version, "excluded": true}, http.StatusOK, &excluded)
+	require.Equal(t, "matched", bankRows(t, excluded.Diagnostics).Reconciliation[0].Status)
+	f.call(t, http.MethodPatch, path+"/bank-rows/2", f.ownerToken, map[string]any{"version": excluded.Version, "excluded": false}, http.StatusOK, &restored)
 	require.Len(t, restored.Proposals, 2)
 	selection := confirmDraftBody(restored, 0, 1)
 	conflict := f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, selection, http.StatusConflict, nil)
