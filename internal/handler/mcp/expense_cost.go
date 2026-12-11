@@ -64,6 +64,6 @@ func registerExpenseCostTools(server *mcp.Server, cost costReader, drafts draftP
 		if err != nil {
 			return draftLink{}, err
 		}
-		return links.to(draft), nil
+		return links.to(draft.DraftPackageSummary), nil
 	})
 }

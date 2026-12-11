@@ -43,6 +43,11 @@ type draftPreparer interface {
 	PrepareExpenseCost(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.DraftPackage, error)
 }
 
+type draftService interface {
+	draftPreparer
+	draftReader
+}
+
 type Services struct {
 	Accounts   accountReader
 	Categories categoryLister
@@ -50,7 +55,7 @@ type Services struct {
 	Currencies currencyLister
 	Analytics  analyticsReader
 	Costs      costReader
-	Drafts     draftPreparer
+	Drafts     draftService
 	History    transactionReader
 }
 
@@ -68,6 +73,7 @@ func New(services Services, appURL string) http.Handler {
 	registerTransactionTools(server, services.History)
 	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
 	registerBankImportTool(server, services.Drafts, links)
+	registerDraftTools(server, services.Drafts, links)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
@@ -133,6 +139,6 @@ type draftLink struct {
 
 type draftLinks string
 
-func (base draftLinks) to(draft model.DraftPackage) draftLink {
+func (base draftLinks) to(draft model.DraftPackageSummary) draftLink {
 	return draftLink{PackageID: draft.ID, Version: draft.Version, ReviewURL: string(base) + "/transaction-draft-packages/" + draft.ID}
 }
