@@ -34,12 +34,21 @@ func matchBankImportRows(items []bankImportItem, saved []model.BankImportCandida
 	}
 	for i := range items {
 		item := &items[i]
+		switch {
+		case item.state.AppliedProposalID != "":
+			item.Status = model.BankImportApplied
+			continue
+		case item.state.Decision == model.BankImportExclude:
+			item.Status = model.BankImportExcluded
+			item.Reasons = append(item.Reasons, "excluded_by_user")
+			continue
+		case item.state.Decision == model.BankImportLegacyReview:
+			item.Status = model.BankImportNeedsClarification
+			item.Reasons = append(item.Reasons, "legacy_exclusion_needs_decision")
+			continue
+		}
 		if item.create == nil {
 			item.Status = model.BankImportNeedsClarification
-			if item.Excluded {
-				item.Status = model.BankImportExcluded
-				item.Reasons = append(item.Reasons, "excluded_by_user")
-			}
 			continue
 		}
 		item.match(batch, candidates, items)
@@ -61,10 +70,10 @@ func (i *bankImportItem) match(batch, saved []importMatchCandidate, items []bank
 				i.duplicateOf = candidate.Position
 			}
 			// A row excluded by the user cannot displace an otherwise eligible row.
-			if !other.Excluded && (i.Excluded || candidate.Position < i.Position) {
+			if other.state.AppliedProposalID != "" || (!other.blocked() && candidate.Position < i.Position) {
 				exact = appendImportMatch(exact, candidate, reason)
 			}
-		} else if reason != "" && !other.Excluded && candidate.Position < i.Position {
+		} else if reason != "" && !other.blocked() && (other.state.AppliedProposalID != "" || candidate.Position < i.Position) {
 			possible = appendImportMatch(possible, candidate, reason)
 		}
 	}
@@ -80,19 +89,23 @@ func (i *bankImportItem) match(batch, saved []importMatchCandidate, items []bank
 		}
 	}
 	switch {
-	case i.Excluded:
-		i.Status, i.Reasons = model.BankImportExcluded, []string{"excluded_by_user"}
 	case len(conflicts) > 0:
 		i.Status, i.Reasons, i.Matches = model.BankImportNeedsClarification, []string{"source_identity_conflict"}, conflicts
+	case i.state.Decision == model.BankImportRestore:
+		i.Status, i.Matches = model.BankImportSelected, append(append(accounted, exact...), possible...)
 	case len(exact) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportExcluded, []string{"repeated_input"}, exact
+		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"repeated_input"}, exact
 	case len(accounted) > 0:
 		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"exact_duplicate"}, accounted
-	case len(possible) > 0 && !i.IncludePossibleDuplicate:
+	case len(possible) > 0:
 		i.Status, i.Reasons, i.Matches = model.BankImportPossibleDuplicate, []string{"review_possible_duplicate"}, possible
 	default:
 		i.Status, i.Matches = model.BankImportSelected, possible
 	}
+}
+
+func (i bankImportItem) blocked() bool {
+	return i.state.Decision == model.BankImportExclude || i.state.Decision == model.BankImportLegacyReview
 }
 
 func appendImportMatch(matches []model.BankImportMatch, candidate importMatchCandidate, reason string) []model.BankImportMatch {
@@ -129,18 +142,20 @@ func candidateMatchData(c model.BankImportCandidate) importMatchCandidate {
 	if c.ToAccountID != "" && c.ToAmount == 0 {
 		data.toAmount = data.amount
 	}
-	match := model.BankImportMatch{TransactionID: c.TransactionID, PackageID: c.PackageID, ProposalID: c.ProposalID, DestinationAccountID: c.ToAccountID}
+	match := model.BankImportMatch{TransactionID: c.TransactionID, PackageID: c.PackageID, ProposalID: c.ProposalID,
+		SourceAccountID: c.AccountID, DestinationAccountID: c.ToAccountID}
 	return importMatchCandidate{data, match}
 }
 
 func (a importMatchData) compare(b importMatchData) string {
-	if a.accountID != b.accountID {
+	sameSourceRow := a.identity.SourceRow != "" && a.identity.SourceRow == b.identity.SourceRow
+	if a.accountID != b.accountID && !sameSourceRow {
 		return ""
 	}
-	sameValues := a.date.Equal(b.date) && a.kind == b.kind && a.currency == b.currency &&
+	sameValues := a.accountID == b.accountID && a.date.Equal(b.date) && a.kind == b.kind && a.currency == b.currency &&
 		a.amount == b.amount && a.toAccountID == b.toAccountID && a.toAmount == b.toAmount
 	sameOperation := a.identity.Operation != "" && a.identity.Operation == b.identity.Operation
-	sameScreenshotRow := a.identity.ScreenshotRow != "" && a.identity.ScreenshotRow == b.identity.ScreenshotRow
+	sameScreenshotRow := sameSourceRow || a.identity.ScreenshotRow != "" && a.identity.ScreenshotRow == b.identity.ScreenshotRow
 	differentBankOperations := a.identity.Bank != "" && a.identity.Bank == b.identity.Bank && !sameOperation
 	switch {
 	case (sameOperation || sameScreenshotRow) && (!sameValues || differentBankOperations):

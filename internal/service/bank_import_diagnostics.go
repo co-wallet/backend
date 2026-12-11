@@ -1,6 +1,10 @@
 package service
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/co-wallet/backend/internal/model"
@@ -28,7 +32,14 @@ type bankImportRowDiagnostic struct {
 	SignedAmount     *float64                    `json:"signedAmount,omitempty"`
 	Currency         string                      `json:"currency,omitempty"`
 	Type             model.TransactionType       `json:"type,omitempty"`
+	ScreenshotID     string                      `json:"screenshotId,omitempty"`
 	ScreenshotRow    int                         `json:"screenshotRow,omitempty"`
+	AccountID        string                      `json:"accountId,omitempty"`
+	AccountName      string                      `json:"accountName,omitempty"`
+	ToAccountID      string                      `json:"toAccountId,omitempty"`
+	ToAccountName    string                      `json:"toAccountName,omitempty"`
+	ToCurrency       string                      `json:"toCurrency,omitempty"`
+	ToAmount         *float64                    `json:"toAmount,omitempty"`
 }
 
 type bankImportMatchDiagnostic struct {
@@ -93,7 +104,9 @@ func describeBankImportRow(input model.BankImportRow, row model.BankImportRowRev
 	out := bankImportRowDiagnostic{
 		Position: row.Position, ProposalPosition: row.ProposalPosition, Status: row.Status,
 		Reasons: append([]string{}, row.Reasons...), Matches: describeBankImportMatches(row.Matches),
-		SignedAmount: input.SignedAmount, ScreenshotRow: input.ScreenshotRow,
+		SignedAmount: input.SignedAmount, Currency: row.RecognizedCurrency, ToAmount: input.ToAmount,
+		AccountID: row.SourceAccount.ID, AccountName: row.SourceAccount.Name, ToAccountID: row.DestinationAccount.ID,
+		ToAccountName: row.DestinationAccount.Name, ToCurrency: row.DestinationAccount.Currency,
 	}
 	if validImportText(input.Description, 2000) {
 		out.Description = input.Description
@@ -101,13 +114,82 @@ func describeBankImportRow(input model.BankImportRow, row model.BankImportRowRev
 	if !input.Date.IsZero() {
 		out.Date = ptr.To(input.Date)
 	}
-	if validCurrencyCode(input.Currency) {
-		out.Currency = input.Currency
-	}
 	if input.Type.IsValid() {
 		out.Type = input.Type
 	}
+	out.addSourceFacts(input)
 	return out
+}
+
+func (row *bankImportRowDiagnostic) addSourceFacts(input model.BankImportRow) {
+	row.ScreenshotRow = input.ScreenshotRow
+	if validImportText(input.ScreenshotID, 128) {
+		row.ScreenshotID = input.ScreenshotID
+	}
+	if row.AccountName == "" && validImportText(input.AccountName, 2000) {
+		row.AccountName = input.AccountName
+	}
+	if row.ToAccountName == "" && validImportText(input.ToAccountName, 2000) {
+		row.ToAccountName = input.ToAccountName
+	}
+	currency := strings.ToUpper(strings.TrimSpace(input.ToCurrency))
+	if row.ToCurrency == "" && validCurrencyCode(currency) {
+		row.ToCurrency = currency
+	}
+}
+
+func readBankImportReport(draft model.DraftPackage) (BankImportDiagnostics, error) {
+	var report BankImportDiagnostics
+	err := json.Unmarshal(draft.Diagnostics, &report)
+	if err != nil {
+		return report, fmt.Errorf("decode bank import diagnostics: %w", err)
+	}
+	return report, nil
+}
+
+func setBankImportReport(draft *model.DraftPackage, report BankImportDiagnostics) error {
+	data, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("encode bank import diagnostics: %w", err)
+	}
+	draft.Diagnostics = data
+	return nil
+}
+
+func describeLegacyBankImport(draft *model.DraftPackage) error {
+	state := draft.BankImport
+	if state == nil || state.Submission == nil || state.Rows != nil || len(draft.Diagnostics) == 0 {
+		return nil
+	}
+	report, err := readBankImportReport(*draft)
+	if err != nil {
+		return err
+	}
+	states := bankImportRowStates(state)
+	for i := range report.Rows {
+		row := &report.Rows[i]
+		row.addSourceFacts(state.Submission.Rows[i])
+		if draft.AppliedAt == nil && describeLegacyBankExclusion(row, draft.Proposals, states) {
+			report.DisputedRows++
+		}
+	}
+	return setBankImportReport(draft, report)
+}
+
+func describeLegacyBankExclusion(row *bankImportRowDiagnostic, proposals []model.DraftProposal, states map[int]model.BankImportRowState) bool {
+	if row.Status != model.BankImportExcluded && (row.ProposalPosition == 0 || proposals[row.ProposalPosition-1].Status != model.DraftExcluded) {
+		return false
+	}
+	if slices.Contains(row.Reasons, "repeated_input") {
+		row.Status = model.BankImportAlreadyAccounted
+		return false
+	}
+	states[row.Position] = model.BankImportRowState{Decision: model.BankImportLegacyReview}
+	row.Status = model.BankImportNeedsClarification
+	row.ProposalPosition = 0
+	row.Reasons = slices.DeleteFunc(row.Reasons, func(reason string) bool { return reason == "excluded_by_user" })
+	row.Reasons = append(row.Reasons, "legacy_exclusion_needs_decision")
+	return true
 }
 
 func describeBankImportMatches(matches []model.BankImportMatch) []bankImportMatchDiagnostic {

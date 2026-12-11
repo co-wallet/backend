@@ -15,10 +15,25 @@ type BankImportRequest struct {
 }
 
 type BankImportRowEdit struct {
-	Version  int64
-	Position int
-	Row      *BankImportRow
-	Excluded *bool
+	Version                  int64
+	Position                 int
+	Row                      *BankImportRow
+	Excluded                 *bool
+	RestorePossibleDuplicate bool
+}
+
+type BankImportDecision string
+
+const (
+	BankImportExclude      BankImportDecision = "exclude"
+	BankImportRestore      BankImportDecision = "restore"
+	BankImportLegacyReview BankImportDecision = "legacy_review"
+)
+
+type BankImportRowState struct {
+	Decision          BankImportDecision
+	Corrected         bool
+	AppliedProposalID string
 }
 
 type BankImportRow struct {
@@ -34,8 +49,9 @@ type BankImportRow struct {
 	// Bank and BankOperationID must both be present to identify a bank operation.
 	Bank, BankOperationID string
 	// ScreenshotID is a stable caller-provided identifier, and ScreenshotRow is one-based.
-	ScreenshotID                       string
-	ScreenshotRow                      int
+	ScreenshotID  string
+	ScreenshotRow int
+	// Legacy fields retained to recognize previously saved submissions.
 	Excluded, IncludePossibleDuplicate bool
 }
 
@@ -70,23 +86,26 @@ const (
 	BankImportPossibleDuplicate  BankImportRowStatus = "possible_duplicate"
 	BankImportAlreadyAccounted   BankImportRowStatus = "already_accounted"
 	BankImportExcluded           BankImportRowStatus = "excluded"
+	BankImportApplied            BankImportRowStatus = "applied"
 )
 
 type BankImportMatch struct {
 	// Position is one-based for a match within the current batch.
-	Position                             int
-	TransactionID, PackageID, ProposalID string
-	Reason                               string
-	DestinationAccountID                 string
+	Position                              int
+	TransactionID, PackageID, ProposalID  string
+	Reason                                string
+	SourceAccountID, DestinationAccountID string
 }
 
 type BankImportRowReview struct {
 	Position int
-	// ProposalPosition is one-based for selected rows, and zero otherwise.
-	ProposalPosition int
-	Status           BankImportRowStatus
-	Reasons          []string
-	Matches          []BankImportMatch
+	// ProposalPosition is one-based for rows with a pending or applied proposal.
+	ProposalPosition                  int
+	Status                            BankImportRowStatus
+	Reasons                           []string
+	Matches                           []BankImportMatch
+	SourceAccount, DestinationAccount Account
+	RecognizedCurrency                string
 }
 
 type BankImportAmount struct {

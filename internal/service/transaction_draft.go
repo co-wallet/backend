@@ -141,7 +141,7 @@ func (s *TransactionDraftService) Get(ctx context.Context, userID, id string) (m
 		}
 		return w.visible(ctx, draft)
 	})
-	if draft.AppliedAt != nil && draft.ExpenseCostFilter == nil {
+	if (draft.AppliedAt != nil || draft.BankImport != nil) && draft.ExpenseCostFilter == nil {
 		draft.AppliedTotals = summarizeAppliedDraft(draft.Proposals)
 	}
 	return draft, err
@@ -167,6 +167,9 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 		}
 		if draft.AppliedAt != nil || draft.Version != edit.Version {
 			return model.DraftPackage{}, fmt.Errorf("package is finalized or has changed: %w", apperr.ErrConflict)
+		}
+		if draft.BankImport != nil && draft.BankImport.Submission != nil {
+			return model.DraftPackage{}, fmt.Errorf("edit recognized operations through bank rows: %w", apperr.ErrValidation)
 		}
 		i := slices.IndexFunc(draft.Proposals, func(p model.DraftProposal) bool { return p.ID == pid.String() })
 		if i < 0 {
@@ -236,6 +239,9 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
+		if draft.BankImport != nil && draft.BankImport.Submission != nil && (draft.AppliedAt == nil || draft.BankImport.Rows != nil) {
+			return w.confirmBankImport(ctx, draft, version, selected)
+		}
 		if draft.AppliedAt != nil {
 			for _, p := range draft.Proposals {
 				if selected[p.ID] != (p.Status == model.DraftApplied) {
@@ -251,25 +257,8 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
-		for _, i := range order {
-			p := &draft.Proposals[i]
-			var applied model.Transaction
-			var err error
-			if draft.ExpenseCostFilter != nil {
-				applied, err = w.transactions.UpdateExpenseBaseAmount(ctx, *p.After)
-			} else if p.Change.Create != nil {
-				applied, err = w.tx.writeCreate(ctx, userID, *p.After, draftTagNames(p.After.Tags))
-			} else {
-				tags := p.Change.Update.Tags
-				if tags != nil {
-					tags = draftTagNames(p.After.Tags)
-				}
-				applied, err = w.tx.writeUpdate(ctx, userID, *p.After, tags)
-			}
-			if err != nil {
-				return model.DraftPackage{}, err
-			}
-			p.AppliedTransactionID, p.Status, p.After = applied.ID, model.DraftApplied, &applied
+		if err := w.writeDraftSelection(ctx, draft, order); err != nil {
+			return model.DraftPackage{}, err
 		}
 		for i := range draft.Proposals {
 			if draft.Proposals[i].Status == model.DraftPending {
@@ -282,6 +271,32 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 		}
 		return w.visible(ctx, draft)
 	})
+}
+
+func (w draftWork) writeDraftSelection(ctx context.Context, draft model.DraftPackage, order []int) error {
+	for _, i := range order {
+		p := &draft.Proposals[i]
+		applied, err := w.writeDraftProposal(ctx, draft, *p)
+		if err != nil {
+			return err
+		}
+		p.AppliedTransactionID, p.Status, p.After = applied.ID, model.DraftApplied, &applied
+	}
+	return nil
+}
+
+func (w draftWork) writeDraftProposal(ctx context.Context, draft model.DraftPackage, p model.DraftProposal) (model.Transaction, error) {
+	if draft.ExpenseCostFilter != nil {
+		return w.transactions.UpdateExpenseBaseAmount(ctx, *p.After)
+	}
+	if p.Change.Create != nil {
+		return w.tx.writeCreate(ctx, draft.AuthorID, *p.After, draftTagNames(p.After.Tags))
+	}
+	tags := p.Change.Update.Tags
+	if tags != nil {
+		tags = draftTagNames(p.After.Tags)
+	}
+	return w.tx.writeUpdate(ctx, draft.AuthorID, *p.After, tags)
 }
 
 func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackage, version int64, selected map[string]bool) ([]int, error) {
@@ -317,6 +332,9 @@ func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackag
 	}
 	if len(conflict.Proposals) > 0 {
 		return nil, conflict
+	}
+	if draft.BankImport != nil {
+		return order, w.checkBankImportIdentities(ctx, draft, order)
 	}
 	return order, nil
 }
@@ -378,6 +396,9 @@ func draftConflictReason(err error) model.DraftConflictReason {
 
 func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
 	if err := w.hideInaccessibleBankImport(ctx, &draft); err != nil {
+		return model.DraftPackage{}, err
+	}
+	if err := describeLegacyBankImport(&draft); err != nil {
 		return model.DraftPackage{}, err
 	}
 	accessLost := false

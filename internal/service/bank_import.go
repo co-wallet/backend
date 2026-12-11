@@ -43,6 +43,7 @@ type bankImportIdentity struct {
 	Bank          string `json:"bankKey,omitempty"`
 	ScreenshotRow string `json:"screenshotRowKey,omitempty"`
 	Screenshot    string `json:"screenshotKey,omitempty"`
+	SourceRow     string `json:"sourceRowKey,omitempty"`
 }
 
 type bankImportItem struct {
@@ -53,11 +54,14 @@ type bankImportItem struct {
 	create      *model.CreateTransactionReq
 	identity    bankImportIdentity
 	duplicateOf int
+	state       model.BankImportRowState
 }
 
-// Review checks a structured bank submission and returns the selected create
-// proposals for the existing draft workflow. It does not persist any data.
 func (s *BankImportService) Review(ctx context.Context, userID string, req model.BankImportRequest) (model.BankImportReview, error) {
+	return s.review(ctx, userID, req, nil)
+}
+
+func (s *BankImportService) review(ctx context.Context, userID string, req model.BankImportRequest, states map[int]model.BankImportRowState) (model.BankImportReview, error) {
 	if err := validateBankImportBatch(req); err != nil {
 		return model.BankImportReview{}, err
 	}
@@ -79,6 +83,7 @@ func (s *BankImportService) Review(ctx context.Context, userID string, req model
 	items := make([]bankImportItem, len(req.Rows))
 	for i, row := range req.Rows {
 		items[i] = prepareBankImportRow(row, i+1, accounts)
+		items[i].state = states[i+1]
 	}
 	candidates, err := s.findCandidates(ctx, userID, req.ExistingPackageID, items)
 	if err != nil {
@@ -113,15 +118,16 @@ func validateBankImportBatch(req model.BankImportRequest) error {
 func bankImportEvidence(items []bankImportItem) []string {
 	ids := make([]string, 0)
 	for _, item := range items {
-		if item.create != nil {
-			ids = append(ids, item.create.AccountID)
-			if item.create.ToAccountID != nil {
-				ids = append(ids, *item.create.ToAccountID)
+		for _, id := range []string{item.SourceAccount.ID, item.DestinationAccount.ID} {
+			if id != "" {
+				ids = append(ids, id)
 			}
 		}
 		for _, match := range item.Matches {
-			if match.DestinationAccountID != "" {
-				ids = append(ids, match.DestinationAccountID)
+			for _, id := range []string{match.SourceAccountID, match.DestinationAccountID} {
+				if id != "" {
+					ids = append(ids, id)
+				}
 			}
 		}
 	}
@@ -139,7 +145,7 @@ func (s *BankImportService) findCandidates(ctx context.Context, userID, existing
 		}
 		accounts = append(accounts, item.create.AccountID)
 		dates = append(dates, item.create.Date)
-		for _, key := range []string{item.identity.Operation, item.identity.ScreenshotRow} {
+		for _, key := range item.identity.keys() {
 			if key != "" {
 				identities = append(identities, key)
 			}
@@ -159,6 +165,7 @@ func prepareBankImportRow(row model.BankImportRow, position int, accounts []mode
 	item.Currency = strings.ToUpper(strings.TrimSpace(row.Currency))
 	if validCurrencyCode(item.Currency) {
 		item.group.Currency = item.Currency
+		item.RecognizedCurrency = item.Currency
 	} else {
 		item.Reasons = append(item.Reasons, "invalid_currency")
 	}
@@ -189,6 +196,7 @@ func prepareBankImportRow(row model.BankImportRow, position int, accounts []mode
 	if reason != "" {
 		item.Reasons = append(item.Reasons, reason)
 	}
+	item.SourceAccount = account
 	toID, toAmount := item.transferDestination(accounts, account)
 	if len(item.Reasons) != 0 {
 		return item
@@ -221,6 +229,7 @@ func (i *bankImportItem) transferDestination(accounts []model.Account, source mo
 		i.Reasons = append(i.Reasons, "destination_"+reason)
 		return nil, nil
 	}
+	i.DestinationAccount = destination
 	if source.ID == destination.ID {
 		i.Reasons = append(i.Reasons, "same_transfer_account")
 	}
@@ -288,8 +297,13 @@ func importIdentity(row model.BankImportRow, accountID string) bankImportIdentit
 	if row.ScreenshotID != "" {
 		identity.Screenshot = bankImportKey(accountID, row.ScreenshotID)
 		identity.ScreenshotRow = bankImportKey(identity.Screenshot, fmt.Sprint(row.ScreenshotRow))
+		identity.SourceRow = bankImportKey("screenshot-row", row.ScreenshotID, fmt.Sprint(row.ScreenshotRow))
 	}
 	return identity
+}
+
+func (i bankImportIdentity) keys() []string {
+	return []string{i.Operation, i.ScreenshotRow, i.SourceRow}
 }
 
 func bankImportKey(parts ...string) string {

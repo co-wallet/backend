@@ -16,7 +16,7 @@ import (
 type bankImportRequest struct {
 	PackageID string              `json:"packageId,omitempty" jsonschema:"Existing package ID to revise. Resend all rows and controls with its current version."`
 	Version   int64               `json:"version,omitempty" jsonschema:"Version of the existing package to revise."`
-	Rows      []bankImportRow     `json:"rows" jsonschema:"Recognized operations. Keep one entry even for an incomplete row. Send at most 100 rows."`
+	Rows      []bankImportRow     `json:"rows" jsonschema:"Send every visible operation from every screenshot in order, including unreadable and duplicate rows. Send at most 100 rows."`
 	Controls  []bankImportControl `json:"controls,omitempty" jsonschema:"Optional totals printed by the bank for reconciliation."`
 }
 
@@ -24,8 +24,8 @@ type bankImportRow struct {
 	AccountID                string                `json:"accountId,omitempty" jsonschema:"Source account ID from list_accounts."`
 	AccountName              string                `json:"accountName,omitempty" jsonschema:"Source account name when its ID is unknown."`
 	Date                     string                `json:"date,omitempty" jsonschema:"Recognized calendar date in YYYY-MM-DD format. Omit if unknown."`
-	Type                     model.TransactionType `json:"type,omitempty" jsonschema:"expense, income, or transfer."`
-	SignedAmount             *float64              `json:"signedAmount,omitempty" jsonschema:"Amount signed as on the source account. Expenses and outgoing transfers are negative."`
+	Type                     model.TransactionType `json:"type,omitempty" jsonschema:"Known expense, income, or transfer. Omit if unclear. A cash withdrawal to a known cash account is a transfer. Never guess the destination account."`
+	SignedAmount             *float64              `json:"signedAmount,omitempty" jsonschema:"Keep the readable sign as printed for the shown account, including positive credits and negative debits. Omit only when unreadable."`
 	Currency                 string                `json:"currency,omitempty"`
 	ToAccountID              string                `json:"toAccountId,omitempty"`
 	ToAccountName            string                `json:"toAccountName,omitempty"`
@@ -34,10 +34,10 @@ type bankImportRow struct {
 	Description              string                `json:"description,omitempty"`
 	Bank                     string                `json:"bank,omitempty" jsonschema:"Bank name paired with bankOperationId."`
 	BankOperationID          string                `json:"bankOperationId,omitempty" jsonschema:"Stable operation ID issued by the bank, if available."`
-	ScreenshotID             string                `json:"screenshotId,omitempty" jsonschema:"Stable opaque identifier for the original screenshot, reused on repeat submissions."`
-	ScreenshotRow            int                   `json:"screenshotRow,omitempty" jsonschema:"One-based row position on that screenshot."`
-	Excluded                 bool                  `json:"excluded,omitempty"`
-	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate,omitempty" jsonschema:"Include a possible duplicate in the draft after the user clarifies that it is a distinct operation."`
+	ScreenshotID             string                `json:"screenshotId,omitempty" jsonschema:"For every screenshot row, send its original image's stable opaque identifier. Reuse it on repeat submissions."`
+	ScreenshotRow            int                   `json:"screenshotRow,omitempty" jsonschema:"One-based row position on that screenshot. Count unreadable rows too."`
+	Excluded                 bool                  `json:"excluded,omitempty" jsonschema:"Legacy field. co-wallet ignores this flag for new submissions. The user can exclude a row in the review screen."`
+	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate,omitempty" jsonschema:"Legacy field. The user can restore a duplicate in the review screen."`
 }
 
 type bankImportControl struct {
@@ -56,7 +56,7 @@ type bankImportResult struct {
 
 func registerBankImportTool(server *mcp.Server, drafts draftPreparer, links draftLinks) {
 	registerTool(server, &mcp.Tool{
-		Name: "prepare_bank_import", Description: "Review structured rows recognized from bank screenshots. Prepare or revise a co-wallet draft with potential duplicates, unclear rows, and reconciliation. Return its review link.",
+		Name: "prepare_bank_import", Description: "Prepare a co-wallet draft from all visible bank screenshot rows. Preserve each screenshot and row number, readable fields and signs. Leave unknown fields empty. co-wallet keeps all rows for review. The user resolves exclusions and duplicates and confirms the selected operations in co-wallet.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr.To(true), IdempotentHint: true},
 	}, func(ctx context.Context, userID string, input bankImportRequest) (bankImportResult, error) {
 		draft, err := drafts.PrepareBankImport(ctx, userID, input.request(), input.Version)

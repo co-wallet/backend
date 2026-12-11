@@ -35,7 +35,6 @@ func (r *draftBankRowRequest) row() *model.BankImportRow {
 	return &model.BankImportRow{
 		AccountID: r.AccountID, Date: date, Type: r.Type, SignedAmount: r.SignedAmount, Currency: r.Currency,
 		ToAccountID: r.ToAccountID, ToCurrency: r.ToCurrency, ToAmount: r.ToAmount, Description: r.Description,
-		IncludePossibleDuplicate: r.IncludePossibleDuplicate,
 	}
 }
 
@@ -54,6 +53,7 @@ func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edit := model.BankImportRowEdit{Version: input.Version, Position: position, Row: input.Row.row(), Excluded: input.Excluded}
+	edit.RestorePossibleDuplicate = input.Row != nil && input.Row.IncludePossibleDuplicate
 	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
 	writeDraft(w, result, http.StatusOK, err)
 }

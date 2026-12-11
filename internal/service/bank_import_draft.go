@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -25,12 +26,20 @@ func (s *TransactionDraftService) PrepareBankImport(ctx context.Context, userID 
 	if err := validateBankImportBatch(req); err != nil {
 		return model.DraftPackage{}, err
 	}
+	legacyKey, err := bankImportSubmissionKey(req)
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	req.Rows = slices.Clone(req.Rows)
+	for i := range req.Rows {
+		req.Rows[i].Excluded, req.Rows[i].IncludePossibleDuplicate = false, false
+	}
 	key, err := bankImportSubmissionKey(req)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
 	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
-		return w.prepareBankImport(ctx, userID, id, key, req, version)
+		return w.prepareBankImport(ctx, userID, id, key, legacyKey, req, version)
 	})
 }
 
@@ -43,24 +52,47 @@ func bankImportSubmissionKey(req model.BankImportRequest) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key string, req model.BankImportRequest, version int64) (model.DraftPackage, error) {
+func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key, legacyKey string, req model.BankImportRequest, version int64) (model.DraftPackage, error) {
 	if err := w.repo.LockBankImportPreparation(ctx, userID); err != nil {
 		return model.DraftPackage{}, err
 	}
-	draft, err := w.bankImportTarget(ctx, userID, id, key)
+	draft, err := w.bankImportTarget(ctx, userID, id, key, legacyKey)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
-	if draft.ID != "" {
-		if id == "" || draft.BankImport.CurrentKey == key {
-			return w.visible(ctx, draft)
-		}
-		if draft.AppliedAt != nil || draft.Version != version {
-			return model.DraftPackage{}, fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
-		}
+	if draft.ID != "" && (id == "" || knownBankImportSubmission(draft.BankImport, key) || knownBankImportSubmission(draft.BankImport, legacyKey)) {
+		return w.visible(ctx, draft)
 	}
-	req.ExistingPackageID = draft.ID
-	return w.saveBankImport(ctx, draft, req, key)
+	if err := w.reviseBankImport(ctx, draft, req.Rows, version); err != nil {
+		return model.DraftPackage{}, err
+	}
+	if draft.BankImport.CurrentKey != "" {
+		draft.BankImport.SubmissionKeys = append(draft.BankImport.SubmissionKeys, draft.BankImport.CurrentKey)
+	}
+	draft.BankImport.CurrentKey = key
+	draft.BankImport.Submission = &req
+	bankImportRowStates(draft.BankImport)
+	return w.saveBankImport(ctx, draft)
+}
+
+func (w draftWork) reviseBankImport(ctx context.Context, draft model.DraftPackage, rows []model.BankImportRow, version int64) error {
+	if draft.ID == "" {
+		return nil
+	}
+	if err := requireOpenBankImport(draft, version); err != nil {
+		return err
+	}
+	if err := w.bankImportAccess(ctx, draft); err != nil {
+		return err
+	}
+	return preserveBankImportEdits(draft.BankImport, rows)
+}
+
+func requireOpenBankImport(draft model.DraftPackage, version int64) error {
+	if draft.AppliedAt != nil || draft.Version != version {
+		return fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
+	}
+	return nil
 }
 
 func bankImportRevision(packageID string, version int64) (string, error) {
@@ -74,10 +106,10 @@ func bankImportRevision(packageID string, version int64) (string, error) {
 	return id.String(), nil
 }
 
-func (w draftWork) bankImportTarget(ctx context.Context, userID, id, key string) (model.DraftPackage, error) {
+func (w draftWork) bankImportTarget(ctx context.Context, userID, id, key, legacyKey string) (model.DraftPackage, error) {
 	if id == "" {
 		var err error
-		id, err = w.repo.BankImportPackageID(ctx, userID, key)
+		id, err = w.repo.BankImportPackageID(ctx, userID, key, legacyKey)
 		if errors.Is(err, apperr.ErrNotFound) {
 			return model.DraftPackage{
 				DraftPackageSummary: model.DraftPackageSummary{AuthorID: userID, Source: model.BankImportDraftSource},
@@ -89,45 +121,120 @@ func (w draftWork) bankImportTarget(ctx context.Context, userID, id, key string)
 		}
 	}
 	draft, err := w.repo.Get(ctx, userID, id, true)
-	if err == nil && draft.BankImport == nil {
-		err = apperr.ErrNotFound
-	}
-	return draft, err
-}
-
-func (w draftWork) saveBankImport(ctx context.Context, draft model.DraftPackage, req model.BankImportRequest, key string) (model.DraftPackage, error) {
-	review, err := w.bankImport.Review(ctx, draft.AuthorID, req)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
-	draft.BankImport.CurrentKey, draft.BankImport.AccountIDs = key, review.EvidenceAccountIDs
-	req.ExistingPackageID = ""
-	draft.BankImport.Submission = &req
+	if draft.BankImport == nil || draft.BankImport.Submission == nil {
+		return model.DraftPackage{}, apperr.ErrNotFound
+	}
+	if err := describeLegacyBankImport(&draft); err != nil {
+		return model.DraftPackage{}, err
+	}
+	return draft, nil
+}
+
+func (w draftWork) saveBankImport(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
+	req := *draft.BankImport.Submission
+	req.ExistingPackageID = draft.ID
+	review, err := w.bankImport.review(ctx, draft.AuthorID, req, draft.BankImport.Rows)
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	draft.BankImport.AccountIDs = review.EvidenceAccountIDs
 	if err := w.bankImportAccess(ctx, draft); err != nil {
 		return model.DraftPackage{}, err
 	}
-	draft.Diagnostics, err = json.Marshal(bankImportDiagnostics(req.Rows, review))
-	if err != nil {
-		return model.DraftPackage{}, fmt.Errorf("encode bank import diagnostics: %w", err)
-	}
-	draft.Proposals, err = w.prepareBankImportProposals(ctx, draft.AuthorID, review.Proposals)
+	proposals, err := w.prepareBankImportProposals(ctx, draft, &review)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
+	report := bankImportDiagnostics(req.Rows, review)
+	if err := setBankImportReport(&draft, report); err != nil {
+		return model.DraftPackage{}, err
+	}
+	draft.Proposals = proposals
 	if draft.ID == "" {
 		return w.repo.Create(ctx, draft)
 	}
-	return w.repo.Save(ctx, draft, false)
+	return w.repo.Save(ctx, draft, bankImportCompleted(report))
 }
 
-func (w draftWork) prepareBankImportProposals(ctx context.Context, userID string, inputs []model.DraftProposalInput) ([]model.DraftProposal, error) {
-	result := make([]model.DraftProposal, len(inputs))
-	for i, input := range inputs {
-		proposal := model.DraftProposal{ID: uuid.NewString(), Kind: "create", Status: model.DraftPending, Change: input}
-		if err := w.prepare(ctx, userID, &proposal); err != nil {
-			return nil, err
+func knownBankImportSubmission(state *model.DraftBankImportState, key string) bool {
+	return key == state.InitialKey || key == state.CurrentKey || slices.Contains(state.SubmissionKeys, key)
+}
+
+func preserveBankImportEdits(state *model.DraftBankImportState, incoming []model.BankImportRow) error {
+	if state.Submission == nil {
+		return nil
+	}
+	for position, rowState := range bankImportRowStates(state) {
+		old := state.Submission.Rows[position-1]
+		if position > len(incoming) || !sameBankImportSource(old, incoming[position-1]) {
+			return fmt.Errorf("a reviewed bank row was removed or moved: %w", apperr.ErrConflict)
 		}
-		result[i] = proposal
+		if rowState.Corrected || rowState.AppliedProposalID != "" {
+			incoming[position-1] = old
+		}
+	}
+	return nil
+}
+
+func sameBankImportSource(a, b model.BankImportRow) bool {
+	return a.ScreenshotID == b.ScreenshotID && a.ScreenshotRow == b.ScreenshotRow &&
+		a.Bank == b.Bank && a.BankOperationID == b.BankOperationID
+}
+
+func bankImportRowStates(state *model.DraftBankImportState) map[int]model.BankImportRowState {
+	if state.Rows == nil {
+		state.Rows = make(map[int]model.BankImportRowState)
+		for i, row := range state.Submission.Rows {
+			switch {
+			case row.Excluded:
+				state.Rows[i+1] = model.BankImportRowState{Decision: model.BankImportLegacyReview}
+			case row.IncludePossibleDuplicate:
+				state.Rows[i+1] = model.BankImportRowState{Decision: model.BankImportRestore}
+			}
+		}
+	}
+	return state.Rows
+}
+
+func bankImportCompleted(report BankImportDiagnostics) bool {
+	hasApplied := false
+	for _, row := range report.Rows {
+		switch row.Status {
+		case model.BankImportApplied:
+			hasApplied = true
+		case model.BankImportExcluded:
+		default:
+			return false
+		}
+	}
+	return hasApplied
+}
+
+func (w draftWork) prepareBankImportProposals(ctx context.Context, draft model.DraftPackage, review *model.BankImportReview) ([]model.DraftProposal, error) {
+	old := make(map[string]model.DraftProposal, len(draft.Proposals))
+	for _, proposal := range draft.Proposals {
+		old[proposal.ID] = proposal
+	}
+	result := make([]model.DraftProposal, 0, len(review.Rows))
+	for i := range review.Rows {
+		row := &review.Rows[i]
+		var proposal model.DraftProposal
+		switch {
+		case row.Status == model.BankImportApplied:
+			proposal = old[draft.BankImport.Rows[row.Position].AppliedProposalID]
+		case row.ProposalPosition > 0:
+			proposal = model.DraftProposal{ID: uuid.NewString(), Kind: "create", Status: model.DraftPending, Change: review.Proposals[row.ProposalPosition-1]}
+			if err := w.prepare(ctx, draft.AuthorID, &proposal); err != nil {
+				return nil, err
+			}
+		default:
+			continue
+		}
+		result = append(result, proposal)
+		row.ProposalPosition = len(result)
 	}
 	return result, nil
 }

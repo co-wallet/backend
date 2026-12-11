@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -32,33 +33,53 @@ func (w draftWork) editBankImportRow(ctx context.Context, userID, id string, edi
 	if req == nil || edit.Position > len(req.Rows) {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
-	row := &req.Rows[edit.Position-1]
-	if edit.Row != nil {
-		*row = correctedBankImportRow(*row, *edit.Row)
-	} else {
-		row.Excluded = *edit.Excluded
+	states := bankImportRowStates(draft.BankImport)
+	state := states[edit.Position]
+	if state.AppliedProposalID != "" {
+		return model.DraftPackage{}, fmt.Errorf("bank row is already applied: %w", apperr.ErrConflict)
 	}
-	key, err := bankImportSubmissionKey(*req)
+	report, err := readBankImportReport(draft)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
-	if draft.BankImport.CurrentKey == key {
+	row := &req.Rows[edit.Position-1]
+	state = applyBankRowEdit(row, state, report.Rows[edit.Position-1].Status, edit)
+	if edit.Row == nil && state == states[edit.Position] {
 		return w.visible(ctx, draft)
 	}
-	req.ExistingPackageID = draft.ID
-	return w.saveBankImport(ctx, draft, *req, key)
+	states[edit.Position] = state
+	return w.saveBankImport(ctx, draft)
+}
+
+func applyBankRowEdit(row *model.BankImportRow, state model.BankImportRowState, status model.BankImportRowStatus, edit model.BankImportRowEdit) model.BankImportRowState {
+	if edit.Row != nil {
+		*row = correctedBankImportRow(*row, *edit.Row)
+		state.Corrected = true
+		if edit.RestorePossibleDuplicate && status == model.BankImportPossibleDuplicate {
+			state.Decision = model.BankImportRestore
+		}
+	} else if *edit.Excluded {
+		state.Decision = model.BankImportExclude
+	} else if state.Decision == model.BankImportLegacyReview || slices.Contains(bankImportRestorableStatuses, status) {
+		state.Decision = model.BankImportRestore
+	}
+	return state
+}
+
+var bankImportRestorableStatuses = []model.BankImportRowStatus{
+	model.BankImportExcluded, model.BankImportAlreadyAccounted, model.BankImportPossibleDuplicate,
 }
 
 func (w draftWork) editableBankImport(ctx context.Context, userID, id string, version int64) (model.DraftPackage, error) {
 	if err := w.repo.LockBankImportPreparation(ctx, userID); err != nil {
 		return model.DraftPackage{}, err
 	}
-	draft, err := w.bankImportTarget(ctx, userID, id, "")
+	draft, err := w.bankImportTarget(ctx, userID, id, "", "")
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
-	if draft.AppliedAt != nil || draft.Version != version {
-		return model.DraftPackage{}, fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
+	if err := requireOpenBankImport(draft, version); err != nil {
+		return model.DraftPackage{}, err
 	}
 	if err := w.bankImportAccess(ctx, draft); err != nil {
 		return model.DraftPackage{}, err
