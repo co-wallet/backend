@@ -184,3 +184,24 @@ func TestBankImportRestoredExactSourceCannotBeConfirmedTwice(t *testing.T) {
 	require.Contains(t, conflict.Body.String(), "bank_duplicate")
 	require.Equal(t, 1, f.count(t))
 }
+
+func TestBankImportExactRowsInOneSelectionConflict(t *testing.T) {
+	f := newDraftTestFixture(t)
+	session := connectFinancialMCP(t, f, f.ownerID)
+	row := map[string]any{"accountId": f.shared, "currency": "RUB", "date": "2026-12-11", "type": "expense",
+		"signedAmount": -45, "bank": "Example", "bankOperationId": "source-45"}
+	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{"rows": []any{row, row}})
+	path := draftPath + "/" + link.PackageID
+	require.Equal(t, model.BankImportAlreadyAccounted, bankRows(t, link.Review).Rows[1].Status)
+	var restored, applied testDraft
+	f.call(t, http.MethodPatch, path+"/bank-rows/2", f.ownerToken, map[string]any{"version": link.Version, "excluded": false}, http.StatusOK, &restored)
+	require.Len(t, restored.Proposals, 2)
+	selection := confirmDraftBody(restored, 0, 1)
+	conflict := f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, selection, http.StatusConflict, nil)
+	require.Contains(t, conflict.Body.String(), "bank_duplicate")
+	require.Zero(t, f.count(t))
+	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(restored, 0), http.StatusOK, &applied)
+	conflict = f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(applied, 1), http.StatusConflict, nil)
+	require.Contains(t, conflict.Body.String(), "bank_duplicate")
+	require.Equal(t, 1, f.count(t))
+}
