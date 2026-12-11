@@ -78,7 +78,7 @@ func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftPro
 		tags, categoryID, shares = req.Tags, req.CategoryID, req.Shares
 		recalculateShares = req.Amount != nil || before.AccountID != prepared.AccountID
 	}
-	if err := w.validateMetadata(ctx, prepared, input, categoryID, shares); err != nil {
+	if err := w.validateMetadata(ctx, &prepared, input, categoryID, shares); err != nil {
 		return err
 	}
 	if recalculateShares && shares == nil {
@@ -123,7 +123,7 @@ func (w draftWork) requireAccount(ctx context.Context, userID, id string) error 
 	return w.repo.RequireAccountAccess(ctx, id, userID)
 }
 
-func (w draftWork) validateMetadata(ctx context.Context, tx model.Transaction, input model.DraftProposalInput, categoryID *string, shares []model.ShareReq) error {
+func (w draftWork) validateMetadata(ctx context.Context, tx *model.Transaction, input model.DraftProposalInput, categoryID *string, shares []model.ShareReq) error {
 	create := input.Create != nil
 	if !draftAmountFits(tx.Amount, 4) ||
 		(tx.ToAmount != nil && (create || input.Update.ToAmount != nil) && !draftAmountFits(*tx.ToAmount, 4)) ||
@@ -141,13 +141,14 @@ func (w draftWork) validateMetadata(ctx context.Context, tx model.Transaction, i
 		if _, err := uuid.Parse(*categoryID); err != nil {
 			return fmt.Errorf("invalid category ID: %w", apperr.ErrValidation)
 		}
-		kind, err := w.repo.CategoryType(ctx, *categoryID)
+		category, err := w.repo.Category(ctx, *categoryID)
 		if err != nil {
 			return err
 		}
-		if string(kind) != string(tx.Type) {
+		if string(category.Type) != string(tx.Type) {
 			return fmt.Errorf("category type mismatch: %w", apperr.ErrValidation)
 		}
+		tx.CategoryName = &category.Name
 	}
 	if len(shares) == 0 {
 		return nil

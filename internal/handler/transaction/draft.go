@@ -206,9 +206,14 @@ type draftProposalResponse struct {
 	Conflict             model.DraftConflictReason `json:"conflict,omitempty"`
 	ExpectedRevision     *int64                    `json:"expectedRevision,omitempty"`
 	Diagnostics          any                       `json:"diagnostics,omitempty"`
-	Before               *TransactionResponse      `json:"before"`
-	After                *TransactionResponse      `json:"after"`
+	Before               *draftTransactionResponse `json:"before"`
+	After                *draftTransactionResponse `json:"after"`
 	AppliedTransactionID string                    `json:"appliedTransactionId,omitempty"`
+}
+
+type draftTransactionResponse struct {
+	TransactionResponse
+	CategoryName *string `json:"categoryName,omitempty"`
 }
 
 type draftResponse struct {
@@ -231,12 +236,11 @@ func toDraftSummary(draft model.DraftPackageSummary) draftSummaryResponse {
 	return draftSummaryResponse{draft.ID, draft.AuthorID, draft.Source, status, draft.Version, draft.CreatedAt, draft.UpdatedAt, draft.AppliedAt}
 }
 
-func draftSnapshot(tx *model.Transaction) *TransactionResponse {
+func draftSnapshot(tx *model.Transaction) *draftTransactionResponse {
 	if tx == nil {
 		return nil
 	}
-	resp := toTransactionResponse(*tx)
-	return &resp
+	return &draftTransactionResponse{TransactionResponse: toTransactionResponse(*tx), CategoryName: tx.CategoryName}
 }
 
 func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err error) {

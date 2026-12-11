@@ -103,14 +103,14 @@ func TestMCPServer(t *testing.T) {
 		require.NotNil(t, tool.InputSchema)
 		require.NotNil(t, tool.OutputSchema)
 	}
-	require.Len(t, annotations, 19)
+	require.Len(t, annotations, 20)
 	for _, name := range []string{toolName, accountBalancesTool, categoriesTool, summaryTool, costTool, listTransactionsTool, getTransactionTool,
 		incomeSummaryTool, tagBreakdownTool, cashFlowTool, totalBalanceTool, tagsTool, accountMembersTool, currenciesTool,
 		listDraftsTool, getDraftTool, previewDraftTool} {
 		require.Contains(t, annotations, name)
 		require.True(t, annotations[name].ReadOnlyHint)
 	}
-	for _, name := range []string{bankImportTool, prepareTool} {
+	for _, name := range []string{bankImportTool, prepareTool, transactionEditTool} {
 		require.Contains(t, annotations, name)
 		require.False(t, annotations[name].ReadOnlyHint)
 		require.True(t, annotations[name].IdempotentHint)
@@ -119,6 +119,8 @@ func TestMCPServer(t *testing.T) {
 	require.True(t, *annotations[bankImportTool].DestructiveHint)
 	require.NotNil(t, annotations[prepareTool].DestructiveHint)
 	require.False(t, *annotations[prepareTool].DestructiveHint)
+	require.NotNil(t, annotations[transactionEditTool].DestructiveHint)
+	require.False(t, *annotations[transactionEditTool].DestructiveHint)
 
 	type accountJSON struct {
 		ID         string                  `json:"id"`

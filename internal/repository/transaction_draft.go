@@ -40,15 +40,31 @@ func (r *TransactionDraftRepository) Create(ctx context.Context, draft model.Dra
 	return draft, err
 }
 
-func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id string, forUpdate bool) (model.DraftPackage, error) {
-	query := `SELECT id, author_id, source, version, created_at, updated_at, applied_at, diagnostics, proposals,
+const selectDraftPackage = `SELECT id, author_id, source, version, created_at, updated_at, applied_at, diagnostics, proposals,
 		expense_cost_filter, expense_cost_key, bank_import_state
-		FROM transaction_draft_packages WHERE author_id = $1 AND id = $2`
+		FROM transaction_draft_packages`
+
+func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id string, forUpdate bool) (model.DraftPackage, error) {
+	query := selectDraftPackage + ` WHERE author_id = $1 AND id = $2`
 	if forUpdate {
 		query += " FOR UPDATE"
 	}
+	return scanDraftPackage(r.db.QueryRow(ctx, query, authorID, id))
+}
+
+func (r *TransactionDraftRepository) OpenTransactionEdit(ctx context.Context, authorID string, change model.DraftProposalInput) (model.DraftPackage, error) {
+	return scanDraftPackage(r.db.QueryRow(ctx, selectDraftPackage+`
+		WHERE author_id = $1 AND source = $2 AND applied_at IS NULL
+			AND proposals #>> '{0,Change,TransactionID}' = $3
+			AND proposals #> '{0,Change,ExpectedRevision}' = to_jsonb($4::bigint)
+			AND proposals #> '{0,Change,Update}' = $5::jsonb
+		ORDER BY created_at DESC, id DESC LIMIT 1`,
+		authorID, model.TransactionEditDraftSource, change.TransactionID, change.ExpectedRevision, change.Update))
+}
+
+func scanDraftPackage(row pgx.Row) (model.DraftPackage, error) {
 	var draft model.DraftPackage
-	err := r.db.QueryRow(ctx, query, authorID, id).Scan(&draft.ID, &draft.AuthorID, &draft.Source, &draft.Version,
+	err := row.Scan(&draft.ID, &draft.AuthorID, &draft.Source, &draft.Version,
 		&draft.CreatedAt, &draft.UpdatedAt, &draft.AppliedAt, &draft.Diagnostics, &draft.Proposals,
 		&draft.ExpenseCostFilter, &draft.ExpenseCostKey, &draft.BankImport)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -100,13 +116,13 @@ func (r *TransactionDraftRepository) RequireAccountAccess(ctx context.Context, a
 	return err
 }
 
-func (r *TransactionDraftRepository) CategoryType(ctx context.Context, categoryID string) (model.CategoryType, error) {
-	var kind model.CategoryType
-	err := r.db.QueryRow(ctx, "SELECT type FROM categories WHERE id = $1 FOR SHARE", categoryID).Scan(&kind)
+func (r *TransactionDraftRepository) Category(ctx context.Context, categoryID string) (model.Category, error) {
+	var category model.Category
+	err := r.db.QueryRow(ctx, "SELECT name, type FROM categories WHERE id = $1 FOR SHARE", categoryID).Scan(&category.Name, &category.Type)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("category is unavailable: %w", apperr.ErrValidation)
+		return model.Category{}, fmt.Errorf("category is unavailable: %w", apperr.ErrValidation)
 	}
-	return kind, err
+	return category, err
 }
 
 func (r *TransactionDraftRepository) TransactionRevision(ctx context.Context, id string) (int64, error) {
