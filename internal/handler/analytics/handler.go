@@ -77,7 +77,7 @@ func (h *Handler) ByCategory(w http.ResponseWriter, r *http.Request) {
 		handleServiceError(w, err)
 		return
 	}
-	jsonResponse(w, toCategoryStatResponses(stats), http.StatusOK)
+	jsonResponse(w, CategoryStatResponses(stats), http.StatusOK)
 }
 
 func (h *Handler) ByTag(w http.ResponseWriter, r *http.Request) {
@@ -93,5 +93,5 @@ func (h *Handler) ByTag(w http.ResponseWriter, r *http.Request) {
 		handleServiceError(w, err)
 		return
 	}
-	jsonResponse(w, toTagStatResponses(stats), http.StatusOK)
+	jsonResponse(w, TagStatResponses(stats), http.StatusOK)
 }

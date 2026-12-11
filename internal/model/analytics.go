@@ -21,6 +21,25 @@ type AnalyticsSummary struct {
 	Income                 float64
 }
 
+type AnalyticsPeriodTotals struct {
+	Expenses, Income                             float64
+	ExpensesMissingAmounts, IncomeMissingAmounts int
+	TransactionCount                             int
+}
+
+type AnalyticsBucket struct {
+	DateFrom, DateTo time.Time
+	AnalyticsPeriodTotals
+}
+
+type AnalyticsInterval string
+
+const (
+	AnalyticsIntervalDay   AnalyticsInterval = "day"
+	AnalyticsIntervalWeek  AnalyticsInterval = "week"
+	AnalyticsIntervalMonth AnalyticsInterval = "month"
+)
+
 type CategoryStat struct {
 	CategoryID     string
 	CategoryName   string

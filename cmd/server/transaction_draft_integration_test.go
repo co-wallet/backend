@@ -89,8 +89,9 @@ func newDraftTestFixture(t *testing.T) draftTestFixture {
 	transactions := service.NewTransactionService(pool, txRepo, accounts, tags)
 	mcpHandler := newWalletMCP(pool, "https://wallet.example/", accountSvc,
 		service.NewCategoryService(repository.NewCategoryRepository(pool)), drafts, transactions)
+	analytics := service.NewAnalyticsService(repository.NewAnalyticsRepository(pool))
 	router := newRouter(auth, service.NewUserService(users), accountSvc, nil,
-		transactions, nil, nil, nil, nil, nil, accounts, nil,
+		transactions, nil, analytics, nil, nil, nil, accounts, nil,
 		connections, drafts, mcpHandler)
 	return draftTestFixture{pool, accounts, router, owner, other, ownerTokens.AccessToken, otherTokens.AccessToken, shared, personal, mcpToken}
 }
