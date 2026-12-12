@@ -43,7 +43,7 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 	path := draftPath + "/" + link.PackageID
 	report := bankRows(t, link.Review)
 	require.Len(t, report.Rows, len(rows))
-	require.Equal(t, 2, link.NewRows)
+	require.Equal(t, 3, link.NewRows)
 	require.Equal(t, model.BankImportSelected, report.Rows[0].Status)
 	require.Equal(t, ptr.To(155.0), report.Rows[0].SignedAmount)
 	require.Equal(t, model.BankImportSelected, report.Rows[1].Status)
@@ -51,6 +51,7 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 	require.Equal(t, f.personal, report.Rows[1].ToAccountID)
 	require.Equal(t, []string{"destination_account_required"}, report.Rows[2].Reasons)
 	require.Equal(t, model.BankImportNeedsClarification, report.Rows[3].Status)
+	require.True(t, *report.Rows[3].Selected)
 	require.Equal(t, "page-b", report.Rows[3].ScreenshotID)
 	require.Equal(t, 2, report.Rows[3].ScreenshotRow)
 	require.Equal(t, f.shared, report.Rows[3].AccountID)
@@ -59,8 +60,10 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 	require.Equal(t, []string{"sign_mismatch"}, report.Rows[4].Reasons)
 	require.Equal(t, ptr.To(11.0), report.Rows[4].SignedAmount)
 	require.Equal(t, model.BankImportAlreadyAccounted, report.Rows[5].Status)
+	require.False(t, *report.Rows[5].Selected)
 	require.Equal(t, "same_bank_operation", report.Rows[5].Matches[0].Reason)
 	require.Equal(t, model.BankImportPossibleDuplicate, report.Rows[6].Status)
+	require.True(t, *report.Rows[6].Selected)
 	require.Equal(t, "same_details", report.Rows[6].Matches[0].Reason)
 
 	patch := func(pos string, version int64, field string, value any) testDraft {
@@ -98,25 +101,22 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 	require.Equal(t, "Отдельное поступление", current.Rows[6].Description)
 	f.call(t, http.MethodGet, path, f.ownerToken, nil, http.StatusOK, &corrected)
 
+	for _, position := range []string{"3", "4", "5"} {
+		corrected = patch(position, corrected.Version, "excluded", true)
+	}
 	selection := confirmDraftBody(corrected, 0, 1)
 	var applied, repeated testDraft
 	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, selection, http.StatusOK, &applied)
-	require.Equal(t, "draft", applied.Status)
-	require.Equal(t, model.DraftPending, applied.Proposals[2].Status)
+	require.Equal(t, "applied", applied.Status)
+	require.Len(t, applied.Proposals, 2)
 	require.Equal(t, model.BankImportApplied, bankRows(t, applied.Diagnostics).Rows[0].Status)
+	require.Equal(t, model.BankImportSkipped, bankRows(t, applied.Diagnostics).Rows[6].Status)
 	require.Equal(t, 2, f.count(t))
-	corrected = patch("3", applied.Version, "row", map[string]any{"accountId": f.shared, "type": "transfer", "currency": "RUB",
-		"date": "2026-12-11", "description": "Между счетами", "signedAmount": -45, "toAccountId": f.personal})
-	require.Equal(t, model.BankImportSelected, bankRows(t, corrected.Diagnostics).Rows[2].Status)
 	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, selection, http.StatusOK, &repeated)
-	require.Equal(t, corrected.Version, repeated.Version)
-	require.Equal(t, corrected.Proposals[0].AppliedTransactionID, repeated.Proposals[0].AppliedTransactionID)
-	require.Equal(t, corrected.Proposals[1].AppliedTransactionID, repeated.Proposals[1].AppliedTransactionID)
-	require.JSONEq(t, string(corrected.Diagnostics), string(repeated.Diagnostics))
+	require.Equal(t, applied.Version, repeated.Version)
+	require.Equal(t, applied.Proposals, repeated.Proposals)
+	require.JSONEq(t, string(applied.Diagnostics), string(repeated.Diagnostics))
 	require.Equal(t, 2, f.count(t))
-	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(corrected, 2, 3), http.StatusOK, &applied)
-	require.Equal(t, 4, f.count(t))
-	require.Equal(t, "draft", applied.Status)
 }
 
 func TestBankImportLegacyExclusionRequiresDecision(t *testing.T) {
@@ -145,47 +145,62 @@ func TestBankImportLegacyExclusionRequiresDecision(t *testing.T) {
 	require.NotContains(t, restored.Reasons, "legacy_exclusion_needs_decision")
 }
 
-func TestBankImportRestoredExactSourceCannotBeConfirmedTwice(t *testing.T) {
+func TestBankImportRevalidatesLegacyExclusionWhenSaving(t *testing.T) {
+	f := newDraftTestFixture(t)
+	session := connectFinancialMCP(t, f, f.ownerID)
+	row := map[string]any{"accountId": f.shared, "currency": "RUB", "type": "income", "date": "2026-12-04",
+		"signedAmount": 150, "description": "Выплата", "screenshotId": "old-statement", "screenshotRow": 1}
+	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{"rows": []map[string]any{row}})
+	_, err := f.pool.Exec(t.Context(), `UPDATE transaction_draft_packages SET
+		bank_import_state = jsonb_set(bank_import_state, '{Rows}', '{"1":{"Decision":"legacy_review"}}'),
+		diagnostics = jsonb_set(diagnostics, '{rows,0}', (diagnostics#>'{rows,0}') - 'proposalPosition' ||
+			'{"status":"needs_clarification","selected":true,"reasons":["legacy_exclusion_needs_decision"]}'::jsonb),
+		proposals = '[]'
+		WHERE id = $1`, link.PackageID)
+	require.NoError(t, err)
+	path := draftPath + "/" + link.PackageID
+	var draft testDraft
+	delete(row, "screenshotId")
+	delete(row, "screenshotRow")
+	f.call(t, http.MethodPatch, path+"/bank-rows/1", f.ownerToken, map[string]any{"version": link.Version, "row": row}, http.StatusOK, &draft)
+	f.call(t, http.MethodGet, path, f.ownerToken, nil, http.StatusOK, &draft)
+	saved := bankRows(t, draft.Diagnostics).Rows[0]
+	require.Equal(t, model.BankImportSelected, saved.Status)
+	require.True(t, *saved.Selected)
+	require.Empty(t, saved.Reasons)
+	require.Equal(t, 1, saved.ProposalPosition)
+	f.call(t, http.MethodPost, path+"/balance-preview", f.ownerToken, map[string]any{"version": draft.Version}, http.StatusOK, nil)
+	require.Zero(t, f.count(t))
+}
+
+func TestBankImportManuallyIncludedSavedDuplicate(t *testing.T) {
 	f := newDraftTestFixture(t)
 	session := connectFinancialMCP(t, f, f.ownerID)
 	input := func(description string) map[string]any {
 		return map[string]any{"rows": []map[string]any{{"accountId": f.shared, "date": "2026-12-11", "currency": "RUB",
 			"type": "expense", "description": description, "signedAmount": -90, "screenshotId": "same-image", "screenshotRow": 1}}}
 	}
-	var first, restored testDraft
+	var restored, applied, replay testDraft
 	a := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, input("Market"))
+	f.call(t, http.MethodPost, draftPath+"/"+a.PackageID+"/confirm", f.ownerToken,
+		map[string]any{"version": a.Version}, http.StatusOK, nil)
 	b := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, input("Market shop"))
-	pathA, pathB := draftPath+"/"+a.PackageID, draftPath+"/"+b.PackageID
+	pathB := draftPath + "/" + b.PackageID
 	require.Equal(t, model.BankImportAlreadyAccounted, bankRows(t, b.Review).Rows[0].Status)
-	f.call(t, http.MethodGet, pathA, f.ownerToken, nil, http.StatusOK, &first)
 	f.call(t, http.MethodPatch, pathB+"/bank-rows/1", f.ownerToken, map[string]any{"version": b.Version, "excluded": false}, http.StatusOK, &restored)
-	require.Equal(t, model.BankImportSelected, bankRows(t, restored.Diagnostics).Rows[0].Status)
-	type response struct {
-		path  string
-		draft testDraft
-		code  int
-	}
-	done := make(chan response, 2)
-	for path, draft := range map[string]testDraft{pathA: first, pathB: restored} {
-		body, err := json.Marshal(confirmDraftBody(draft, 0))
-		require.NoError(t, err)
-		go func() {
-			result := f.request(http.MethodPost, path+"/confirm", f.ownerToken, body)
-			done <- response{path, draft, result.Code}
-		}()
-	}
-	firstResult, secondResult := <-done, <-done
-	require.ElementsMatch(t, []int{http.StatusOK, http.StatusConflict}, []int{firstResult.code, secondResult.code})
-	loser := firstResult
-	if firstResult.code == http.StatusOK {
-		loser = secondResult
-	}
-	conflict := f.call(t, http.MethodPost, loser.path+"/balance-preview", f.ownerToken, confirmDraftBody(loser.draft, 0), http.StatusConflict, nil)
-	require.Contains(t, conflict.Body.String(), "bank_duplicate")
-	require.Equal(t, 1, f.count(t))
+	f.call(t, http.MethodGet, pathB, f.ownerToken, nil, http.StatusOK, &restored)
+	row := bankRows(t, restored.Diagnostics).Rows[0]
+	require.True(t, *row.Selected)
+	require.NotEmpty(t, row.Matches)
+	body := map[string]any{"version": restored.Version}
+	f.call(t, http.MethodPost, pathB+"/balance-preview", f.ownerToken, body, http.StatusOK, nil)
+	f.call(t, http.MethodPost, pathB+"/confirm", f.ownerToken, body, http.StatusOK, &applied)
+	f.call(t, http.MethodPost, pathB+"/confirm", f.ownerToken, body, http.StatusOK, &replay)
+	require.Equal(t, applied.Proposals, replay.Proposals)
+	require.Equal(t, 2, f.count(t))
 }
 
-func TestBankImportExactRowsInOneSelectionConflict(t *testing.T) {
+func TestBankImportManuallyIncludesExactRowsInOneSelection(t *testing.T) {
 	f := newDraftTestFixture(t)
 	session := connectFinancialMCP(t, f, f.ownerID)
 	row := map[string]any{"accountId": f.shared, "currency": "RUB", "date": "2026-12-11", "type": "expense",
@@ -199,12 +214,9 @@ func TestBankImportExactRowsInOneSelectionConflict(t *testing.T) {
 	require.Equal(t, "matched", bankRows(t, excluded.Diagnostics).Reconciliation[0].Status)
 	f.call(t, http.MethodPatch, path+"/bank-rows/2", f.ownerToken, map[string]any{"version": excluded.Version, "excluded": false}, http.StatusOK, &restored)
 	require.Len(t, restored.Proposals, 2)
-	selection := confirmDraftBody(restored, 0, 1)
-	conflict := f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, selection, http.StatusConflict, nil)
-	require.Contains(t, conflict.Body.String(), "bank_duplicate")
-	require.Zero(t, f.count(t))
-	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(restored, 0), http.StatusOK, &applied)
-	conflict = f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(applied, 1), http.StatusConflict, nil)
-	require.Contains(t, conflict.Body.String(), "bank_duplicate")
-	require.Equal(t, 1, f.count(t))
+	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, map[string]any{"version": restored.Version}, http.StatusOK, &applied)
+	require.Equal(t, "applied", applied.Status)
+	require.Len(t, applied.Proposals, 2)
+	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, confirmDraftBody(applied, 1), http.StatusConflict, nil)
+	require.Equal(t, 2, f.count(t))
 }

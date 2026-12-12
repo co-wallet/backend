@@ -23,6 +23,12 @@ type draftBankRowRequest struct {
 	ToCurrency               string                `json:"toCurrency"`
 	ToAmount                 *float64              `json:"toAmount"`
 	Description              string                `json:"description"`
+	CategoryID               *string               `json:"categoryId"`
+	Tags                     []string              `json:"tags"`
+	ExchangeRate             *float64              `json:"exchangeRate"`
+	DefaultCurrency          *string               `json:"defaultCurrency"`
+	DefaultCurrencyAmount    *float64              `json:"defaultCurrencyAmount"`
+	Shares                   []shareReq            `json:"shares"`
 	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate"`
 }
 
@@ -53,18 +59,37 @@ func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edit := model.BankImportRowEdit{Version: input.Version, Position: position, Row: input.Row.row(), Excluded: input.Excluded}
-	edit.RestorePossibleDuplicate = input.Row != nil && input.Row.IncludePossibleDuplicate
+	if row := input.Row; row != nil {
+		details := createTransactionReq{Shares: row.Shares}.modelShares()
+		edit.Details = &model.BankImportTransactionDetails{
+			CategoryID: row.CategoryID, Tags: row.Tags, ExchangeRate: row.ExchangeRate, DefaultCurrency: row.DefaultCurrency,
+			DefaultCurrencyAmount: row.DefaultCurrencyAmount, Shares: details,
+		}
+		edit.RestorePossibleDuplicate = row.IncludePossibleDuplicate
+	}
 	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
 	writeDraft(w, result, http.StatusOK, err)
 }
 
-func (h *DraftHandler) refreshExpenseCost(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Version int64 `json:"version"`
-	}
-	if !decodeDraft(w, r, &input) {
+type savedBankMatchResponse struct {
+	Reason      string                    `json:"reason"`
+	Transaction *draftTransactionResponse `json:"transaction"`
+}
+
+func (h *DraftHandler) savedBankMatches(w http.ResponseWriter, r *http.Request) {
+	position, err := strconv.Atoi(chi.URLParam(r, "position"))
+	if err != nil {
+		httputil.HandleServiceError(w, apperr.ErrNotFound)
 		return
 	}
-	result, err := h.drafts.RefreshExpenseCost(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), input.Version)
-	writeDraft(w, result, http.StatusOK, err)
+	matches, err := h.drafts.SavedBankImportMatches(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), position)
+	if err != nil {
+		httputil.HandleServiceError(w, err)
+		return
+	}
+	response := make([]savedBankMatchResponse, 0, len(matches))
+	for _, match := range matches {
+		response = append(response, savedBankMatchResponse{Reason: match.Reason, Transaction: draftSnapshot(&match.Transaction)})
+	}
+	httputil.JSONResponse(w, response, http.StatusOK)
 }

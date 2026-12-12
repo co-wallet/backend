@@ -39,13 +39,13 @@ type costReader interface {
 }
 
 type draftPreparer interface {
-	PrepareBankImport(ctx context.Context, userID string, input model.BankImportRequest, version int64) (model.DraftPackage, error)
 	PrepareExpenseCost(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.DraftPackage, error)
 	PrepareTransactionEdit(ctx context.Context, userID, id string, edit model.TransactionEdit) (model.DraftPackage, error)
 }
 
 type draftService interface {
 	draftPreparer
+	bankDraftWriter
 	draftReader
 }
 
@@ -74,7 +74,7 @@ func New(services Services, appURL string) http.Handler {
 	registerTransactionTools(server, services.History)
 	registerTransactionEditTool(server, services.Drafts, links)
 	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
-	registerBankImportTool(server, services.Drafts, links)
+	registerBankImportTools(server, services.Drafts, links)
 	registerDraftTools(server, services.Drafts, links)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server

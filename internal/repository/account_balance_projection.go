@@ -18,14 +18,17 @@ func (r *AccountRepository) ProjectBalances(ctx context.Context, userID string, 
 	amounts := make([]string, len(changes))
 	for i, change := range changes {
 		accounts[i] = change.AccountID
-		dates[i] = change.Date.Format(time.DateOnly)
+		if !change.Date.IsZero() {
+			dates[i] = change.Date.Format(time.DateOnly)
+		}
 		amounts[i] = strconv.FormatFloat(change.Amount, 'f', 4, 64)
 	}
 	const query = accountBalanceCTEs + `,
 		changes AS (
 		    SELECT a.id,
 		           COALESCE(SUM(effect.amount::numeric) FILTER (
-		               WHERE a.initial_balance_date IS NULL OR effect.day::date >= a.initial_balance_date), 0
+		               WHERE effect.day = '' OR a.initial_balance_date IS NULL
+		                   OR NULLIF(effect.day, '')::date >= a.initial_balance_date), 0
 		           ) AS amount
 		    FROM unnest($2::uuid[], $3::text[], $4::text[]) AS effect(account_id, day, amount)
 		    JOIN accounts a ON a.id = effect.account_id

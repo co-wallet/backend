@@ -84,6 +84,7 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 	for i, row := range req.Rows {
 		items[i] = prepareBankImportRow(row, i+1, accounts)
 		items[i].state = states[i+1]
+		items[i].applyTransactionDetails()
 	}
 	candidates, err := s.findCandidates(ctx, userID, req.ExistingPackageID, items)
 	if err != nil {
@@ -93,7 +94,7 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 	result := model.BankImportReview{Rows: make([]model.BankImportRowReview, len(items)), Proposals: []model.DraftProposalInput{}}
 	for i, item := range items {
 		result.Rows[i] = item.BankImportRowReview
-		if item.Status != model.BankImportSelected {
+		if !item.Selected || item.create == nil {
 			continue
 		}
 		result.Rows[i].ProposalPosition = len(result.Proposals) + 1
@@ -108,6 +109,23 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 	return result, nil
 }
 
+func (i *bankImportItem) applyTransactionDetails() {
+	i.Details = i.BankImportTransactionDetails
+	if i.state.Corrected {
+		i.Details = i.state.Details
+	}
+	if i.create == nil {
+		return
+	}
+	if i.state.SourceAccountID != "" {
+		i.identity = importIdentity(i.BankImportRow, i.state.SourceAccountID)
+	}
+	if d := i.Details; d != nil {
+		i.create.CategoryID, i.create.Tags, i.create.Shares = d.CategoryID, d.Tags, d.Shares
+		i.create.ExchangeRate, i.create.DefaultCurrency, i.create.DefaultCurrencyAmount = d.ExchangeRate, d.DefaultCurrency, d.DefaultCurrencyAmount
+	}
+}
+
 func validateBankImportBatch(req model.BankImportRequest) error {
 	if len(req.Rows) == 0 || len(req.Rows) > maxDraftProposals || len(req.Controls) > maxDraftProposals {
 		return fmt.Errorf("invalid bank import batch size: %w", apperr.ErrValidation)
@@ -118,7 +136,7 @@ func validateBankImportBatch(req model.BankImportRequest) error {
 func bankImportEvidence(items []bankImportItem) []string {
 	ids := make([]string, 0)
 	for _, item := range items {
-		for _, id := range []string{item.SourceAccount.ID, item.DestinationAccount.ID} {
+		for _, id := range []string{item.SourceAccount.ID, item.DestinationAccount.ID, item.state.SourceAccountID} {
 			if id != "" {
 				ids = append(ids, id)
 			}

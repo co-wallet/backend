@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,68 +45,105 @@ func matchBankImportRows(items []bankImportItem, saved []model.BankImportCandida
 		case item.state.Decision == model.BankImportExclude:
 			item.Status = model.BankImportExcluded
 			item.Reasons = append(item.Reasons, "excluded_by_user")
-		case item.state.Decision == model.BankImportLegacyReview:
-			item.Reasons = append(item.Reasons, "legacy_exclusion_needs_decision")
+		default:
+			item.Selected = item.Status != model.BankImportAlreadyAccounted
 		}
 	}
 }
 
 func (i *bankImportItem) match(batch, saved []importMatchCandidate, items []bankImportItem) {
 	current := batch[i.Position-1].importMatchData
-	var conflicts, exact, possible []model.BankImportMatch
+	matches := i.batchMatches(current, batch, items)
+	// Reconciliation covers the entire statement, including applied and excluded rows.
+	if i.state.AppliedProposalID != "" {
+		return
+	}
+	matches.addSaved(current, saved)
+	if i.blocked() {
+		i.Matches = slices.Concat(matches.accounted, matches.conflicts, matches.exact, matches.possible)
+		return
+	}
+	i.applyMatches(matches)
+}
+
+type bankImportMatches struct {
+	conflicts, exact, accounted, possible []model.BankImportMatch
+}
+
+func (i *bankImportItem) batchMatches(current importMatchData, batch []importMatchCandidate, items []bankImportItem) bankImportMatches {
+	var matches bankImportMatches
 	for _, candidate := range batch {
 		if candidate.Position == i.Position || candidate.accountID == "" {
 			continue
 		}
 		other := items[candidate.Position-1]
-		if reason := current.compare(candidate.importMatchData); reason == "identity_conflict" {
-			conflicts = appendImportMatch(conflicts, candidate, reason)
-		} else if reason == "same_bank_operation" || reason == "same_screenshot_row" {
-			if (i.duplicateOf == 0 || candidate.Position < i.duplicateOf) && candidate.Position < i.Position {
+		earlier := candidate.Position < i.Position
+		eligible := !other.blocked() && earlier
+		applied := other.state.AppliedProposalID != ""
+		switch reason := current.compare(candidate.importMatchData); reason {
+		case "identity_conflict":
+			matches.conflicts = appendImportMatch(matches.conflicts, candidate, reason)
+		case "same_bank_operation", "same_screenshot_row":
+			if i.duplicateOf == 0 && earlier {
 				i.duplicateOf = candidate.Position
 			}
 			// A row excluded by the user cannot displace an otherwise eligible row.
-			if other.state.AppliedProposalID != "" || (!other.blocked() && candidate.Position < i.Position) {
-				exact = appendImportMatch(exact, candidate, reason)
+			if applied || eligible {
+				matches.exact = appendImportMatch(matches.exact, candidate, reason)
 			}
-		} else if reason != "" && !other.blocked() && (other.state.AppliedProposalID != "" || candidate.Position < i.Position) {
-			possible = appendImportMatch(possible, candidate, reason)
-		}
-	}
-	// Reconciliation covers the entire statement, including applied and
-	// excluded rows. Match the submitted source before applying review decisions.
-	if i.state.AppliedProposalID != "" || i.blocked() {
-		return
-	}
-	var accounted []model.BankImportMatch
-	for _, candidate := range saved {
-		switch reason := current.compare(candidate.importMatchData); reason {
-		case "identity_conflict":
-			conflicts = appendImportMatch(conflicts, candidate, reason)
-		case "same_bank_operation", "same_screenshot_row":
-			accounted = appendImportMatch(accounted, candidate, reason)
 		case "same_details", "same_amount_without_description":
-			possible = appendImportMatch(possible, candidate, reason)
+			if eligible || (applied && !other.blocked()) {
+				matches.possible = appendImportMatch(matches.possible, candidate, reason)
+			}
 		}
 	}
+	return matches
+}
+
+func (m *bankImportMatches) addSaved(current importMatchData, saved []importMatchCandidate) {
+	for _, candidate := range saved {
+		reason := current.compare(candidate.importMatchData)
+		if reason == "identity_conflict" && candidate.PackageID != "" && candidate.TransactionID != "" {
+			reason = current.identityMatch(candidate.identity)
+		}
+		switch reason {
+		case "identity_conflict":
+			m.conflicts = appendImportMatch(m.conflicts, candidate, reason)
+		case "same_bank_operation", "same_screenshot_row":
+			m.accounted = appendImportMatch(m.accounted, candidate, reason)
+		case "same_details", "same_amount_without_description":
+			m.possible = appendImportMatch(m.possible, candidate, reason)
+		}
+	}
+}
+
+func (i *bankImportItem) applyMatches(m bankImportMatches) {
 	switch {
-	case len(conflicts) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportNeedsClarification, []string{"source_identity_conflict"}, conflicts
+	case len(m.conflicts) > 0:
+		i.Status = model.BankImportNeedsClarification
+		i.Reasons = []string{"source_identity_conflict"}
+		i.Matches = slices.Concat(m.conflicts, m.accounted, m.possible)
+		// Source identity conflicts require an explicit decision before creating an operation.
+		if i.state.Decision != model.BankImportRestore {
+			i.create = nil
+		}
 	case i.state.Decision == model.BankImportRestore:
-		i.Status, i.Matches = model.BankImportSelected, append(append(accounted, exact...), possible...)
-	case len(exact) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"repeated_input"}, exact
-	case len(accounted) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"exact_duplicate"}, accounted
-	case len(possible) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportPossibleDuplicate, []string{"review_possible_duplicate"}, possible
+		i.Status, i.Matches = model.BankImportSelected, slices.Concat(m.accounted, m.exact, m.possible)
+	case len(m.exact) > 0:
+		i.Status = model.BankImportAlreadyAccounted
+		i.Reasons = []string{"repeated_input"}
+		i.Matches = slices.Concat(m.exact, m.accounted, m.possible)
+	case len(m.accounted) > 0:
+		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"exact_duplicate"}, m.accounted
+	case len(m.possible) > 0:
+		i.Status, i.Reasons, i.Matches = model.BankImportPossibleDuplicate, []string{"review_possible_duplicate"}, m.possible
 	default:
-		i.Status, i.Matches = model.BankImportSelected, possible
+		i.Status = model.BankImportSelected
 	}
 }
 
 func (i bankImportItem) blocked() bool {
-	return i.state.Decision == model.BankImportExclude || i.state.Decision == model.BankImportLegacyReview
+	return i.state.Decision == model.BankImportExclude
 }
 
 func appendImportMatch(matches []model.BankImportMatch, candidate importMatchCandidate, reason string) []model.BankImportMatch {
@@ -148,22 +186,18 @@ func candidateMatchData(c model.BankImportCandidate) importMatchCandidate {
 }
 
 func (a importMatchData) compare(b importMatchData) string {
-	sameSourceRow := a.identity.SourceRow != "" && a.identity.SourceRow == b.identity.SourceRow
-	if a.accountID != b.accountID && !sameSourceRow {
+	identity := a.identityMatch(b.identity)
+	if a.accountID != b.accountID && identity == "" {
 		return ""
 	}
 	sameValues := a.accountID == b.accountID && a.date.Equal(b.date) && a.kind == b.kind && a.currency == b.currency &&
 		a.amount == b.amount && a.toAccountID == b.toAccountID && a.toAmount == b.toAmount
-	sameOperation := a.identity.Operation != "" && a.identity.Operation == b.identity.Operation
-	sameScreenshotRow := sameSourceRow || a.identity.ScreenshotRow != "" && a.identity.ScreenshotRow == b.identity.ScreenshotRow
-	differentBankOperations := a.identity.Bank != "" && a.identity.Bank == b.identity.Bank && !sameOperation
+	differentBankOperations := a.identity.Bank != "" && a.identity.Bank == b.identity.Bank && identity != "same_bank_operation"
 	switch {
-	case (sameOperation || sameScreenshotRow) && (!sameValues || differentBankOperations):
+	case identity != "" && (!sameValues || differentBankOperations):
 		return "identity_conflict"
-	case sameOperation:
-		return "same_bank_operation"
-	case sameScreenshotRow:
-		return "same_screenshot_row"
+	case identity != "":
+		return identity
 	case differentBankOperations || a.identity.Screenshot != "" && a.identity.Screenshot == b.identity.Screenshot:
 		return ""
 	case !sameValues:
@@ -177,6 +211,17 @@ func (a importMatchData) compare(b importMatchData) string {
 	}
 	if strings.EqualFold(left, right) {
 		return "same_details"
+	}
+	return ""
+}
+
+func (a importMatchData) identityMatch(b bankImportIdentity) string {
+	if a.identity.Operation != "" && a.identity.Operation == b.Operation {
+		return "same_bank_operation"
+	}
+	if a.identity.SourceRow != "" && a.identity.SourceRow == b.SourceRow ||
+		a.identity.ScreenshotRow != "" && a.identity.ScreenshotRow == b.ScreenshotRow {
+		return "same_screenshot_row"
 	}
 	return ""
 }

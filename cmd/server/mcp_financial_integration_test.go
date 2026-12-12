@@ -167,7 +167,7 @@ func TestMCPFinancialBankImportMatchesAndFinalizedRetry(t *testing.T) {
 	first := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, submit())
 	row["screenshotId"] = "screen-b"
 	second := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, submit())
-	require.Zero(t, second.NewRows)
+	require.Equal(t, 1, second.NewRows)
 	require.Equal(t, 1, second.DisputedRows)
 	require.Contains(t, string(second.Review), `"kind":"draft"`)
 	require.NotContains(t, string(second.Review), first.PackageID)

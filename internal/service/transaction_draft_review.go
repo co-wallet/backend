@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -43,7 +42,7 @@ func (w draftWork) editBankImportRow(ctx context.Context, userID, id string, edi
 		return model.DraftPackage{}, err
 	}
 	row := &req.Rows[edit.Position-1]
-	state = applyBankRowEdit(row, state, report.Rows[edit.Position-1].Status, edit)
+	state = applyBankRowEdit(row, state, report.Rows[edit.Position-1], edit)
 	if edit.Row == nil && state == states[edit.Position] {
 		return w.visible(ctx, draft)
 	}
@@ -51,23 +50,25 @@ func (w draftWork) editBankImportRow(ctx context.Context, userID, id string, edi
 	return w.saveBankImport(ctx, draft)
 }
 
-func applyBankRowEdit(row *model.BankImportRow, state model.BankImportRowState, status model.BankImportRowStatus, edit model.BankImportRowEdit) model.BankImportRowState {
+func applyBankRowEdit(row *model.BankImportRow, state model.BankImportRowState, original bankImportRowDiagnostic, edit model.BankImportRowEdit) model.BankImportRowState {
 	if edit.Row != nil {
+		if !state.Corrected {
+			state.SourceAccountID = original.AccountID
+		}
 		*row = correctedBankImportRow(*row, *edit.Row)
-		state.Corrected = true
-		if edit.RestorePossibleDuplicate && status == model.BankImportPossibleDuplicate {
+		state.Corrected, state.Details = true, edit.Details
+		switch {
+		case edit.RestorePossibleDuplicate && original.Status == model.BankImportPossibleDuplicate:
 			state.Decision = model.BankImportRestore
+		case state.Decision == model.BankImportLegacyReview:
+			state.Decision = ""
 		}
 	} else if *edit.Excluded {
 		state.Decision = model.BankImportExclude
-	} else if state.Decision == model.BankImportLegacyReview || slices.Contains(bankImportRestorableStatuses, status) {
+	} else {
 		state.Decision = model.BankImportRestore
 	}
 	return state
-}
-
-var bankImportRestorableStatuses = []model.BankImportRowStatus{
-	model.BankImportExcluded, model.BankImportAlreadyAccounted, model.BankImportPossibleDuplicate,
 }
 
 func (w draftWork) editableBankImport(ctx context.Context, userID, id string, version int64) (model.DraftPackage, error) {

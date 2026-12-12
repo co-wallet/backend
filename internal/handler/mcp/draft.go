@@ -14,13 +14,14 @@ import (
 )
 
 type draftReader interface {
-	List(ctx context.Context, userID string, page int) ([]model.DraftPackageSummary, error)
+	List(ctx context.Context, userID string, page int, view model.DraftListView) ([]model.DraftPackageSummary, error)
 	Get(ctx context.Context, userID, id string) (model.DraftPackage, error)
 	ProjectBalances(ctx context.Context, userID, id string, version int64, proposalIDs []string) ([]model.DraftBalanceProjection, error)
 }
 
 type draftListRequest struct {
-	Page *int `json:"page,omitempty" jsonschema:"Page number starting at 1. Defaults to 1."`
+	Page *int                `json:"page,omitempty" jsonschema:"Page number starting at 1. Defaults to 1."`
+	View model.DraftListView `json:"view,omitempty" jsonschema:"Use history for finalized packages. The default active view omits applied and rejected bank imports."`
 }
 
 type draftLookup struct {
@@ -29,11 +30,12 @@ type draftLookup struct {
 
 type draftSummary struct {
 	draftLink
-	Status    string     `json:"status"`
-	Source    string     `json:"source"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
-	AppliedAt *time.Time `json:"appliedAt,omitempty"`
+	Status     model.DraftPackageStatus `json:"status"`
+	Source     string                   `json:"source"`
+	CreatedAt  time.Time                `json:"createdAt"`
+	UpdatedAt  time.Time                `json:"updatedAt"`
+	AppliedAt  *time.Time               `json:"appliedAt,omitempty"`
+	RejectedAt *time.Time               `json:"rejectedAt,omitempty"`
 }
 
 type draftList struct {
@@ -43,16 +45,9 @@ type draftList struct {
 
 type draftDetails struct {
 	draftSummary
-	Diagnostics   any                 `json:"diagnostics,omitempty"`
-	Proposals     []draftProposal     `json:"proposals"`
-	AppliedTotals []draftAppliedTotal `json:"appliedTotals,omitempty" jsonschema:"Totals of visible applied transactions by type and native currency. For expense cost drafts see diagnostics.applied."`
-}
-
-type draftAppliedTotal struct {
-	Currency string `json:"currency"`
-	Type     string `json:"type"`
-	Count    int    `json:"count"`
-	Amount   string `json:"amount"`
+	Diagnostics   any                      `json:"diagnostics,omitempty"`
+	Proposals     []draftProposal          `json:"proposals"`
+	AppliedTotals []draftview.AppliedTotal `json:"appliedTotals,omitempty" jsonschema:"Totals of visible applied transactions by type and native currency. For expense cost drafts see diagnostics.applied."`
 }
 
 type draftProposal struct {
@@ -69,7 +64,7 @@ type draftProposal struct {
 type draftPreviewRequest struct {
 	draftLookup
 	Version     int64    `json:"version" jsonschema:"Current package version from get_draft_package."`
-	ProposalIDs []string `json:"proposalIds" jsonschema:"Nonempty selection of pending proposal IDs from the package, without duplicates."`
+	ProposalIDs []string `json:"proposalIds,omitempty" jsonschema:"Nonempty selection of pending proposal IDs without duplicates. Omit for a bank import to preview its saved selection."`
 }
 
 type draftPreview struct {
@@ -78,20 +73,21 @@ type draftPreview struct {
 }
 
 type draftConflict struct {
-	ProposalID string                    `json:"proposalId"`
+	ProposalID string                    `json:"proposalId,omitempty"`
+	Position   int                       `json:"position,omitempty"`
 	Reason     model.DraftConflictReason `json:"reason"`
 }
 
 func registerDraftTools(server *mcp.Server, drafts draftReader, links draftLinks) {
 	registerTool(server, &mcp.Tool{
-		Name: "list_draft_packages", Description: "List the connected user's open and applied transaction draft packages, newest first, up to 50 per page. Returns links for review in co-wallet.",
+		Name: "list_draft_packages", Description: "List the connected user's draft packages, newest first, up to 50 per page. Use view history to find applied or rejected packages. Applied and rejected bank imports are absent from the default active view.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, userID string, input draftListRequest) (draftList, error) {
 		page := 1
 		if input.Page != nil {
 			page = *input.Page
 		}
-		packages, err := drafts.List(ctx, userID, page)
+		packages, err := drafts.List(ctx, userID, page, input.View)
 		if err != nil {
 			return draftList{}, err
 		}
@@ -102,7 +98,7 @@ func registerDraftTools(server *mcp.Server, drafts draftReader, links draftLinks
 		return out, nil
 	})
 	registerTool(server, &mcp.Tool{
-		Name: "get_draft_package", Description: "Get a transaction draft package by ID, including visible proposal snapshots, row statuses, warnings and totals for applied rows. Use pending proposal IDs and the current version to preview balances.",
+		Name: "get_draft_package", Description: "Get the connected user's draft package by ID even after it is applied or rejected. Returns status, readable rows and warnings, and any applied totals. Use the current version to edit a bank row or preview balances for an open package.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, userID string, input draftLookup) (draftDetails, error) {
 		id, err := parseToolUUID("packageId", input.PackageID)
@@ -129,20 +125,16 @@ func registerDraftTools(server *mcp.Server, drafts draftReader, links draftLinks
 }
 
 func (links draftLinks) summarize(draft model.DraftPackageSummary) draftSummary {
-	status := "draft"
-	if draft.AppliedAt != nil {
-		status = "applied"
-	}
 	return draftSummary{
-		draftLink: links.to(draft), Status: status, Source: draft.Source,
-		CreatedAt: draft.CreatedAt, UpdatedAt: draft.UpdatedAt, AppliedAt: draft.AppliedAt,
+		draftLink: links.to(draft), Status: draft.Status(), Source: draft.Source,
+		CreatedAt: draft.CreatedAt, UpdatedAt: draft.UpdatedAt, AppliedAt: draft.AppliedAt, RejectedAt: draft.RejectedAt,
 	}
 }
 
 func (links draftLinks) describe(draft model.DraftPackage, userID string) draftDetails {
 	out := draftDetails{
 		draftSummary: links.summarize(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft),
-		Proposals: make([]draftProposal, len(draft.Proposals)), AppliedTotals: make([]draftAppliedTotal, len(draft.AppliedTotals)),
+		Proposals: make([]draftProposal, len(draft.Proposals)), AppliedTotals: draftview.AppliedTotals(draft.AppliedTotals),
 	}
 	for i, proposal := range draft.Proposals {
 		out.Proposals[i] = draftProposal{
@@ -150,9 +142,6 @@ func (links draftLinks) describe(draft model.DraftPackage, userID string) draftD
 			Diagnostics: draftview.ProposalDiagnostics(proposal), Before: draftSnapshot(proposal.Before, userID),
 			After: draftSnapshot(proposal.After, userID), AppliedTransactionID: proposal.AppliedTransactionID,
 		}
-	}
-	for i, total := range draft.AppliedTotals {
-		out.AppliedTotals[i] = draftAppliedTotal(total)
 	}
 	return out
 }

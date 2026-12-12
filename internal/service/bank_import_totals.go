@@ -79,7 +79,8 @@ func summarizeBankImport(items []bankImportItem, controls map[importControlKey]i
 				group.accounted.add(item.units)
 			case model.BankImportExcluded:
 				group.excluded.add(item.units)
-			case model.BankImportSelected:
+			}
+			if item.Selected && item.create != nil {
 				group.selected.add(item.units)
 			}
 		}

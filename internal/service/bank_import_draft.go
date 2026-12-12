@@ -60,6 +60,9 @@ func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key, legac
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
+	if id != "" && draft.Status() != model.DraftPackageOpen {
+		return model.DraftPackage{}, fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
+	}
 	if draft.ID != "" && (id == "" || knownBankImportSubmission(draft.BankImport, key) || knownBankImportSubmission(draft.BankImport, legacyKey)) {
 		return w.visible(ctx, draft)
 	}
@@ -89,7 +92,7 @@ func (w draftWork) reviseBankImport(ctx context.Context, draft model.DraftPackag
 }
 
 func requireOpenBankImport(draft model.DraftPackage, version int64) error {
-	if draft.AppliedAt != nil || draft.Version != version {
+	if draft.Status() != model.DraftPackageOpen || draft.Version != version {
 		return fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
 	}
 	return nil
@@ -156,7 +159,7 @@ func (w draftWork) saveBankImport(ctx context.Context, draft model.DraftPackage)
 	if draft.ID == "" {
 		return w.repo.Create(ctx, draft)
 	}
-	return w.repo.Save(ctx, draft, bankImportCompleted(report))
+	return w.repo.Save(ctx, draft, model.DraftPackageOpen)
 }
 
 func knownBankImportSubmission(state *model.DraftBankImportState, key string) bool {
@@ -199,20 +202,6 @@ func bankImportRowStates(state *model.DraftBankImportState) map[int]model.BankIm
 	return state.Rows
 }
 
-func bankImportCompleted(report BankImportDiagnostics) bool {
-	hasApplied := false
-	for _, row := range report.Rows {
-		switch row.Status {
-		case model.BankImportApplied:
-			hasApplied = true
-		case model.BankImportExcluded:
-		default:
-			return false
-		}
-	}
-	return hasApplied
-}
-
 func (w draftWork) prepareBankImportProposals(ctx context.Context, draft model.DraftPackage, review *model.BankImportReview) ([]model.DraftProposal, error) {
 	old := make(map[string]model.DraftProposal, len(draft.Proposals))
 	for _, proposal := range draft.Proposals {
@@ -228,13 +217,25 @@ func (w draftWork) prepareBankImportProposals(ctx context.Context, draft model.D
 		case row.ProposalPosition > 0:
 			proposal = model.DraftProposal{ID: uuid.NewString(), Kind: "create", Status: model.DraftPending, Change: review.Proposals[row.ProposalPosition-1]}
 			if err := w.prepare(ctx, draft.AuthorID, &proposal); err != nil {
-				return nil, err
+				if !errors.Is(err, apperr.ErrValidation) {
+					return nil, err
+				}
+				row.ProposalPosition = 0
+				row.Status = model.BankImportNeedsClarification
+				row.Reasons = append(row.Reasons, string(model.DraftInvalid))
+				continue
 			}
 		default:
 			continue
 		}
 		result = append(result, proposal)
 		row.ProposalPosition = len(result)
+	}
+	review.Proposals = make([]model.DraftProposalInput, 0, len(result))
+	for _, proposal := range result {
+		if proposal.Status == model.DraftPending {
+			review.Proposals = append(review.Proposals, proposal.Change)
+		}
 	}
 	return result, nil
 }
@@ -254,6 +255,9 @@ func (w draftWork) hideInaccessibleBankImport(ctx context.Context, draft *model.
 	err := w.bankImportAccess(ctx, *draft)
 	if errors.Is(err, apperr.ErrForbidden) {
 		draft.Diagnostics = nil
+		for i := range draft.Proposals {
+			draft.Proposals[i].Change.Diagnostics = nil
+		}
 		return nil
 	}
 	return err
