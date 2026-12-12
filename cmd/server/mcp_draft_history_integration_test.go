@@ -22,6 +22,7 @@ type mcpDraftHistory struct {
 		mcpDraftLink
 		Status, Source string
 		AppliedAt      *time.Time
+		RejectedAt     *time.Time
 	}
 	Page int
 }
@@ -30,6 +31,7 @@ type mcpDraftBalanceResult struct {
 	Balances  []testBalanceProjection
 	Conflicts []struct {
 		ProposalID string
+		Position   int
 		Reason     model.DraftConflictReason
 	}
 }
@@ -64,17 +66,22 @@ func TestMCPDraftHistoryAfterPartialConfirmation(t *testing.T) {
 
 	var draft, applied testDraft
 	f.call(t, http.MethodGet, path, f.otherToken, nil, http.StatusOK, &draft)
+	f.call(t, http.MethodPatch, path+"/bank-rows/4", f.otherToken,
+		map[string]any{"version": draft.Version, "excluded": true}, http.StatusOK, &draft)
 	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, confirmDraftBody(draft, 0, 1), http.StatusOK, &applied)
-	history := callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{})
+	require.Empty(t, callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{}).Drafts)
+	require.Empty(t, callFinancialMCP[mcpDraftHistory](t, owner, listDraftsTool, map[string]any{"view": "history"}).Drafts)
+	rejectFinancialMCP(t, owner, getDraftTool, lookup, "unavailable")
+	history := callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{"view": "history"})
 	require.Equal(t, 1, history.Page)
 	require.Len(t, history.Drafts, 1)
 	require.Equal(t, applied.ID, history.Drafts[0].PackageID)
 	require.Equal(t, applied.Version, history.Drafts[0].Version)
-	require.Equal(t, "draft", history.Drafts[0].Status)
+	require.Equal(t, "applied", history.Drafts[0].Status)
 	require.Equal(t, model.BankImportDraftSource, history.Drafts[0].Source)
 	require.Equal(t, link.ReviewURL, history.Drafts[0].ReviewURL)
-	require.Nil(t, history.Drafts[0].AppliedAt)
-	require.Empty(t, callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{"page": 2}).Drafts)
+	require.NotNil(t, history.Drafts[0].AppliedAt)
+	require.Empty(t, callFinancialMCP[mcpDraftHistory](t, session, listDraftsTool, map[string]any{"view": "history", "page": 2}).Drafts)
 
 	final := callFinancialMCP[json.RawMessage](t, session, getDraftTool, lookup)
 	var details struct {
@@ -85,16 +92,23 @@ func TestMCPDraftHistoryAfterPartialConfirmation(t *testing.T) {
 	require.NoError(t, json.Unmarshal(final, &details))
 	require.Equal(t, applied.Version, details.Version)
 	require.Equal(t, link.ReviewURL, details.ReviewURL)
-	require.Len(t, details.Proposals, 3)
+	require.Len(t, details.Proposals, 2)
 	require.Equal(t, model.DraftApplied, details.Proposals[0].Status)
 	require.Equal(t, applied.Proposals[0].AppliedTransactionID, details.Proposals[0].AppliedTransactionID)
 	require.Equal(t, "Protected transfer", *details.Proposals[0].After.Description)
-	require.Equal(t, model.DraftPending, details.Proposals[2].Status)
-	require.Empty(t, details.Proposals[2].AppliedTransactionID)
+	require.Equal(t, model.BankImportSkipped, bankRows(t, details.Diagnostics).Rows[2].Status)
 	require.JSONEq(t, `[{"currency":"EUR","type":"transfer_credit","count":1,"amount":"5.2500"},
 		{"currency":"RUB","type":"expense","count":1,"amount":"20.1250"},
 		{"currency":"RUB","type":"transfer","count":1,"amount":"560.0000"}]`, string(details.AppliedTotals))
 	require.Equal(t, 2, f.count(t))
+	assertFinalBankDraftActions(t, f, f.otherToken, draft, applied)
+	var packages []testDraft
+	f.call(t, http.MethodGet, draftPath, f.otherToken, nil, http.StatusOK, &packages)
+	require.Empty(t, packages)
+	f.call(t, http.MethodGet, draftPath+"?view=history", f.otherToken, nil, http.StatusOK, &packages)
+	require.Len(t, packages, 1)
+	require.Equal(t, applied.ID, packages[0].ID)
+	require.Equal(t, "applied", packages[0].Status)
 
 	require.NoError(t, f.accounts.RemoveMember(t.Context(), f.shared, f.otherID))
 	hidden := callFinancialMCP[json.RawMessage](t, session, getDraftTool, lookup)

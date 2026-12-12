@@ -18,6 +18,7 @@ type BankImportRowEdit struct {
 	Version                  int64
 	Position                 int
 	Row                      *BankImportRow
+	Details                  *BankImportTransactionDetails
 	Excluded                 *bool
 	RestorePossibleDuplicate bool
 }
@@ -34,6 +35,17 @@ type BankImportRowState struct {
 	Decision          BankImportDecision
 	Corrected         bool
 	AppliedProposalID string
+	SourceAccountID   string
+	Details           *BankImportTransactionDetails
+}
+
+type BankImportTransactionDetails struct {
+	CategoryID            *string
+	Tags                  []string
+	ExchangeRate          *float64
+	DefaultCurrency       *string
+	DefaultCurrencyAmount *float64
+	Shares                []ShareReq
 }
 
 type BankImportRow struct {
@@ -87,6 +99,7 @@ const (
 	BankImportAlreadyAccounted   BankImportRowStatus = "already_accounted"
 	BankImportExcluded           BankImportRowStatus = "excluded"
 	BankImportApplied            BankImportRowStatus = "applied"
+	BankImportSkipped            BankImportRowStatus = "skipped"
 )
 
 type BankImportMatch struct {
@@ -102,6 +115,8 @@ type BankImportRowReview struct {
 	// ProposalPosition is one-based for rows with a pending or applied proposal.
 	ProposalPosition                  int
 	Status                            BankImportRowStatus
+	Selected                          bool
+	Details                           *BankImportTransactionDetails
 	Reasons                           []string
 	Matches                           []BankImportMatch
 	SourceAccount, DestinationAccount Account

@@ -159,7 +159,7 @@ func (w draftWork) prepareExpenseCostSelection(ctx context.Context, draft model.
 		}
 		conflict := &DraftConfirmationConflict{}
 		for _, i := range order {
-			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{draft.Proposals[i].ID, model.DraftCostBusy})
+			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{ProposalID: draft.Proposals[i].ID, Reason: model.DraftCostBusy})
 		}
 		return nil, conflict
 	}
@@ -179,7 +179,7 @@ func (w draftWork) prepareExpenseCostSelection(ctx context.Context, draft model.
 			return nil, err
 		}
 		if reason != "" {
-			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, reason})
+			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{ProposalID: p.ID, Reason: reason})
 		}
 	}
 	if len(conflict.Proposals) > 0 {

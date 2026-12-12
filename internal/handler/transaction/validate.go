@@ -68,13 +68,19 @@ func (r *createTransactionReq) toModelReq() model.CreateTransactionReq {
 		Date:                  r.Date,
 		Tags:                  r.Tags,
 	}
-	if len(r.Shares) > 0 {
-		req.Shares = make([]model.ShareReq, len(r.Shares))
-		for i, s := range r.Shares {
-			req.Shares[i] = model.ShareReq{UserID: s.UserID, Amount: s.Amount}
-		}
-	}
+	req.Shares = r.modelShares()
 	return req
+}
+
+func (r createTransactionReq) modelShares() []model.ShareReq {
+	if len(r.Shares) == 0 {
+		return nil
+	}
+	shares := make([]model.ShareReq, len(r.Shares))
+	for i, share := range r.Shares {
+		shares[i] = model.ShareReq(share)
+	}
+	return shares
 }
 
 type updateTransactionReq struct {

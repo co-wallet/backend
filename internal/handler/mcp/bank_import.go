@@ -49,6 +49,7 @@ type bankImportControl struct {
 
 type bankImportResult struct {
 	draftLink
+	Status       model.DraftPackageStatus       `json:"status"`
 	NewRows      int                            `json:"newRows"`
 	DisputedRows int                            `json:"disputedRows"`
 	Review       *service.BankImportDiagnostics `json:"review,omitempty"`
@@ -63,7 +64,7 @@ func registerBankImportTool(server *mcp.Server, drafts draftPreparer, links draf
 		if err != nil {
 			return bankImportResult{}, err
 		}
-		result := bankImportResult{draftLink: links.to(draft.DraftPackageSummary)}
+		result := bankImportResult{draftLink: links.to(draft.DraftPackageSummary), Status: draft.Status()}
 		if len(draft.Diagnostics) != 0 {
 			var review service.BankImportDiagnostics
 			if err := json.Unmarshal(draft.Diagnostics, &review); err != nil {

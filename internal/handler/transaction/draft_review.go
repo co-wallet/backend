@@ -23,6 +23,12 @@ type draftBankRowRequest struct {
 	ToCurrency               string                `json:"toCurrency"`
 	ToAmount                 *float64              `json:"toAmount"`
 	Description              string                `json:"description"`
+	CategoryID               *string               `json:"categoryId"`
+	Tags                     []string              `json:"tags"`
+	ExchangeRate             *float64              `json:"exchangeRate"`
+	DefaultCurrency          *string               `json:"defaultCurrency"`
+	DefaultCurrencyAmount    *float64              `json:"defaultCurrencyAmount"`
+	Shares                   []shareReq            `json:"shares"`
 	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate"`
 }
 
@@ -53,18 +59,14 @@ func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edit := model.BankImportRowEdit{Version: input.Version, Position: position, Row: input.Row.row(), Excluded: input.Excluded}
-	edit.RestorePossibleDuplicate = input.Row != nil && input.Row.IncludePossibleDuplicate
+	if row := input.Row; row != nil {
+		details := createTransactionReq{Shares: row.Shares}.modelShares()
+		edit.Details = &model.BankImportTransactionDetails{
+			CategoryID: row.CategoryID, Tags: row.Tags, ExchangeRate: row.ExchangeRate, DefaultCurrency: row.DefaultCurrency,
+			DefaultCurrencyAmount: row.DefaultCurrencyAmount, Shares: details,
+		}
+		edit.RestorePossibleDuplicate = row.IncludePossibleDuplicate
+	}
 	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
-	writeDraft(w, result, http.StatusOK, err)
-}
-
-func (h *DraftHandler) refreshExpenseCost(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Version int64 `json:"version"`
-	}
-	if !decodeDraft(w, r, &input) {
-		return
-	}
-	result, err := h.drafts.RefreshExpenseCost(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), input.Version)
 	writeDraft(w, result, http.StatusOK, err)
 }

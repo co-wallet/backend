@@ -23,10 +23,11 @@ type draftService interface {
 	PrepareExpenseCost(context.Context, string, model.ExpenseCostFilter) (model.DraftPackage, error)
 	RefreshExpenseCost(context.Context, string, string, int64) (model.DraftPackage, error)
 	EditBankImportRow(context.Context, string, string, model.BankImportRowEdit) (model.DraftPackage, error)
-	List(context.Context, string, int) ([]model.DraftPackageSummary, error)
+	List(context.Context, string, int, model.DraftListView) ([]model.DraftPackageSummary, error)
 	Get(context.Context, string, string) (model.DraftPackage, error)
 	EditProposal(context.Context, string, string, string, model.DraftProposalEdit) (model.DraftPackage, error)
 	Confirm(context.Context, string, string, int64, []string) (model.DraftPackage, error)
+	RejectBankImport(context.Context, string, string, int64) (model.DraftPackage, error)
 	ProjectBalances(context.Context, string, string, int64, []string) ([]model.DraftBalanceProjection, error)
 }
 
@@ -44,8 +45,9 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Get("/{packageID}", h.get)
 	r.Patch("/{packageID}/proposals/{proposalID}", h.edit)
 	r.Patch("/{packageID}/bank-rows/{position}", h.editBankRow)
-	r.Post("/{packageID}/refresh-expense-cost", h.refreshExpenseCost)
+	r.Post("/{packageID}/refresh-expense-cost", versionedDraftAction(h.drafts.RefreshExpenseCost))
 	r.Post("/{packageID}/confirm", h.confirm)
+	r.Post("/{packageID}/reject", versionedDraftAction(h.drafts.RejectBankImport))
 	r.Post("/{packageID}/balance-preview", h.balancePreview)
 }
 
@@ -137,7 +139,8 @@ func (h *DraftHandler) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	drafts, err := h.drafts.List(r.Context(), middleware.UserIDFromCtx(r.Context()), page)
+	view := model.DraftListView(r.URL.Query().Get("view"))
+	drafts, err := h.drafts.List(r.Context(), middleware.UserIDFromCtx(r.Context()), page, view)
 	if err != nil {
 		httputil.HandleServiceError(w, err)
 		return
@@ -147,6 +150,19 @@ func (h *DraftHandler) list(w http.ResponseWriter, r *http.Request) {
 		responses[i] = toDraftSummary(draft)
 	}
 	httputil.JSONResponse(w, responses, http.StatusOK)
+}
+
+func versionedDraftAction(action func(context.Context, string, string, int64) (model.DraftPackage, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Version int64 `json:"version"`
+		}
+		if !decodeDraft(w, r, &req) {
+			return
+		}
+		result, err := action(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), req.Version)
+		writeDraft(w, result, http.StatusOK, err)
+	}
 }
 
 func (h *DraftHandler) get(w http.ResponseWriter, r *http.Request) {
@@ -189,14 +205,15 @@ func (h *DraftHandler) balancePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 type draftSummaryResponse struct {
-	ID        string     `json:"id"`
-	AuthorID  string     `json:"authorId"`
-	Source    string     `json:"source"`
-	Status    string     `json:"status"`
-	Version   int64      `json:"version"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
-	AppliedAt *time.Time `json:"appliedAt"`
+	ID         string                   `json:"id"`
+	AuthorID   string                   `json:"authorId"`
+	Source     string                   `json:"source"`
+	Status     model.DraftPackageStatus `json:"status"`
+	Version    int64                    `json:"version"`
+	CreatedAt  time.Time                `json:"createdAt"`
+	UpdatedAt  time.Time                `json:"updatedAt"`
+	AppliedAt  *time.Time               `json:"appliedAt"`
+	RejectedAt *time.Time               `json:"rejectedAt,omitempty"`
 }
 
 type draftProposalResponse struct {
@@ -218,22 +235,20 @@ type draftTransactionResponse struct {
 
 type draftResponse struct {
 	draftSummaryResponse
-	BankRowsEditable bool                    `json:"bankRowsEditable,omitempty"`
-	Diagnostics      any                     `json:"diagnostics,omitempty"`
-	Proposals        []draftProposalResponse `json:"proposals"`
+	BankRowsEditable bool                     `json:"bankRowsEditable,omitempty"`
+	Diagnostics      any                      `json:"diagnostics,omitempty"`
+	Proposals        []draftProposalResponse  `json:"proposals"`
+	AppliedTotals    []draftview.AppliedTotal `json:"appliedTotals,omitempty"`
 }
 
 type proposalConflictResponse struct {
-	ProposalID string                    `json:"proposalId"`
+	ProposalID string                    `json:"proposalId,omitempty"`
+	Position   int                       `json:"position,omitempty"`
 	Reason     model.DraftConflictReason `json:"reason"`
 }
 
 func toDraftSummary(draft model.DraftPackageSummary) draftSummaryResponse {
-	status := "draft"
-	if draft.AppliedAt != nil {
-		status = "applied"
-	}
-	return draftSummaryResponse{draft.ID, draft.AuthorID, draft.Source, status, draft.Version, draft.CreatedAt, draft.UpdatedAt, draft.AppliedAt}
+	return draftSummaryResponse{draft.ID, draft.AuthorID, draft.Source, draft.Status(), draft.Version, draft.CreatedAt, draft.UpdatedAt, draft.AppliedAt, draft.RejectedAt}
 }
 
 func draftSnapshot(tx *model.Transaction) *draftTransactionResponse {
@@ -258,7 +273,8 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 	}
 	httputil.JSONResponse(w, draftResponse{
 		draftSummaryResponse: toDraftSummary(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft), Proposals: proposals,
-		BankRowsEditable: draft.AppliedAt == nil && draft.BankImport != nil && draft.BankImport.Submission != nil && len(draft.Diagnostics) > 0,
+		BankRowsEditable: draft.Status() == model.DraftPackageOpen && draft.BankImport != nil && draft.BankImport.Submission != nil && len(draft.Diagnostics) > 0,
+		AppliedTotals:    draftview.AppliedTotals(draft.AppliedTotals),
 	}, status)
 }
 
@@ -270,7 +286,7 @@ func writeDraftError(w http.ResponseWriter, err error) {
 	}
 	proposals := make([]proposalConflictResponse, len(conflict.Proposals))
 	for i, p := range conflict.Proposals {
-		proposals[i] = proposalConflictResponse{p.ProposalID, p.Reason}
+		proposals[i] = proposalConflictResponse(p)
 	}
 	httputil.JSONResponse(w, struct {
 		Error     string                     `json:"error"`

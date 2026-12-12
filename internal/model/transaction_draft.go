@@ -65,14 +65,41 @@ type DraftProposal struct {
 }
 
 type DraftPackageSummary struct {
-	ID        string
-	AuthorID  string
-	Source    string
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	AppliedAt *time.Time
+	ID         string
+	AuthorID   string
+	Source     string
+	Version    int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	AppliedAt  *time.Time
+	RejectedAt *time.Time
 }
+
+type DraftPackageStatus string
+
+const (
+	DraftPackageOpen     DraftPackageStatus = "draft"
+	DraftPackageApplied  DraftPackageStatus = "applied"
+	DraftPackageRejected DraftPackageStatus = "rejected"
+)
+
+func (p DraftPackageSummary) Status() DraftPackageStatus {
+	switch {
+	case p.RejectedAt != nil:
+		return DraftPackageRejected
+	case p.AppliedAt != nil:
+		return DraftPackageApplied
+	default:
+		return DraftPackageOpen
+	}
+}
+
+type DraftListView string
+
+const (
+	DraftListActive  DraftListView = "active"
+	DraftListHistory DraftListView = "history"
+)
 
 type DraftPackage struct {
 	DraftPackageSummary
@@ -99,6 +126,12 @@ type DraftBankImportState struct {
 	Submission     *BankImportRequest
 	SubmissionKeys []string
 	Rows           map[int]BankImportRowState
+	Confirmation   *BankImportConfirmation
+}
+
+type BankImportConfirmation struct {
+	Version     int64
+	ProposalIDs []string
 }
 
 type DraftExpenseCost struct {

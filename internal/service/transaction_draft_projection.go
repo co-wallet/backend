@@ -28,7 +28,7 @@ func (s *TransactionDraftService) ProjectBalances(ctx context.Context, userID, i
 		if err != nil {
 			return err
 		}
-		order, err := w.prepareSelection(ctx, draft, version, selected)
+		order, err := w.prepareSelection(ctx, &draft, version, selected)
 		if err != nil {
 			return err
 		}

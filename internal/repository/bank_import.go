@@ -38,7 +38,7 @@ func (r *BankImportRepository) Candidates(ctx context.Context, userID, existingP
 			FROM transaction_draft_packages d
 			CROSS JOIN LATERAL jsonb_array_elements(d.proposals) AS p
 			WHERE d.author_id = $1 AND p->>'Kind' = 'create' AND (
-				(d.applied_at IS NULL AND p->>'Status' = 'pending' AND d.id IS DISTINCT FROM NULLIF($2, '')::uuid)
+				(d.applied_at IS NULL AND d.rejected_at IS NULL AND p->>'Status' = 'pending' AND d.id IS DISTINCT FROM NULLIF($2, '')::uuid)
 				OR (p->>'Status' = 'applied' AND d.source = $6)
 			)
 		)
@@ -57,14 +57,15 @@ func (r *BankImportRepository) Candidates(ctx context.Context, userID, existingP
 		FROM draft_rows d
 		JOIN available_accounts a ON a.id = (d.snapshot->>'AccountID')::uuid
 		LEFT JOIN transactions t ON t.id = NULLIF(d.proposal->>'AppliedTransactionID', '')::uuid
-		WHERE (a.id = ANY($3::uuid[]) OR d.diagnostics->>'sourceRowKey' = ANY($5::text[]))
+		WHERE (a.id = ANY($3::uuid[]) OR d.diagnostics->>'sourceRowKey' = ANY($5::text[])
+			OR d.diagnostics->>'bankOperationKey' = ANY($5::text[]))
 			AND (d.snapshot->>'ToAccountID' IS NULL OR (d.snapshot->>'ToAccountID')::uuid IN (SELECT id FROM available_accounts))
 			AND (
 				(d.proposal->>'Status' = 'pending' AND (left(d.snapshot->>'Date', 10)::date = ANY($4::date[])
 					OR d.diagnostics->>'bankOperationKey' = ANY($5::text[]) OR d.diagnostics->>'screenshotRowKey' = ANY($5::text[])
 					OR d.diagnostics->>'sourceRowKey' = ANY($5::text[])))
-				OR (d.proposal->>'Status' = 'applied' AND t.account_id IN (SELECT id FROM available_accounts)
-					AND (t.to_account_id IS NULL OR t.to_account_id IN (SELECT id FROM available_accounts)))
+				OR (d.proposal->>'Status' = 'applied' AND (t.id IS NULL OR (t.account_id IN (SELECT id FROM available_accounts)
+					AND (t.to_account_id IS NULL OR t.to_account_id IN (SELECT id FROM available_accounts)))))
 			)
 			AND (d.proposal->>'Status' = 'pending' OR d.diagnostics->>'bankOperationKey' = ANY($5::text[])
 				OR d.diagnostics->>'screenshotRowKey' = ANY($5::text[]) OR d.diagnostics->>'sourceRowKey' = ANY($5::text[]))

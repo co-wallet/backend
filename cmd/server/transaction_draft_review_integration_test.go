@@ -38,13 +38,15 @@ func TestTransactionDraftReviewEditsBankStatementRow(t *testing.T) {
 	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"version": link.Version}, http.StatusBadRequest, nil)
 	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"version": 0, "excluded": true}, http.StatusBadRequest, nil)
 	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"version": link.Version, "unknown": true}, http.StatusBadRequest, nil)
-	var unchanged testDraft
-	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"version": link.Version, "excluded": false}, http.StatusOK, &unchanged)
-	require.Equal(t, initial, unchanged)
+	var included testDraft
+	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"version": link.Version, "excluded": false}, http.StatusOK, &included)
+	require.Equal(t, initial.Version+1, included.Version)
+	require.True(t, *bankRows(t, included.Diagnostics).Rows[1].Selected)
+	edit["version"] = included.Version
 
 	var changed testDraft
 	f.call(t, http.MethodPatch, path, f.otherToken, edit, http.StatusOK, &changed)
-	require.Equal(t, link.Version+1, changed.Version)
+	require.Equal(t, included.Version+1, changed.Version)
 	require.Len(t, changed.Proposals, 2)
 	require.Equal(t, 6.75, changed.Proposals[1].After.Amount)
 	require.Contains(t, string(changed.Diagnostics), `"screenshotRow":2`)

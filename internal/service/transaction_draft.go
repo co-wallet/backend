@@ -26,6 +26,7 @@ const (
 
 type DraftProposalConflict struct {
 	ProposalID string
+	Position   int
 	Reason     model.DraftConflictReason
 }
 
@@ -122,11 +123,14 @@ func (s *TransactionDraftService) Create(ctx context.Context, userID, source str
 	})
 }
 
-func (s *TransactionDraftService) List(ctx context.Context, userID string, page int) ([]model.DraftPackageSummary, error) {
+func (s *TransactionDraftService) List(ctx context.Context, userID string, page int, view model.DraftListView) ([]model.DraftPackageSummary, error) {
 	if page < 1 || page > 10000 {
 		return nil, fmt.Errorf("invalid page: %w", apperr.ErrValidation)
 	}
-	return s.drafts.List(ctx, userID, draftPageSize, (page-1)*draftPageSize)
+	if view != "" && view != model.DraftListActive && view != model.DraftListHistory {
+		return nil, fmt.Errorf("invalid draft list view: %w", apperr.ErrValidation)
+	}
+	return s.drafts.List(ctx, userID, draftPageSize, (page-1)*draftPageSize, view)
 }
 
 func (s *TransactionDraftService) Get(ctx context.Context, userID, id string) (model.DraftPackage, error) {
@@ -134,17 +138,13 @@ func (s *TransactionDraftService) Get(ctx context.Context, userID, id string) (m
 	if err != nil {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
-	draft, err := s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
 		draft, err := w.repo.Get(ctx, userID, packageID.String(), false)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
 		return w.visible(ctx, draft)
 	})
-	if (draft.AppliedAt != nil || draft.BankImport != nil) && draft.ExpenseCostFilter == nil {
-		draft.AppliedTotals = summarizeAppliedDraft(draft.Proposals)
-	}
-	return draft, err
 }
 
 func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, proposalID string, edit model.DraftProposalEdit) (model.DraftPackage, error) {
@@ -165,7 +165,7 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
-		if draft.AppliedAt != nil || draft.Version != edit.Version {
+		if draft.Status() != model.DraftPackageOpen || draft.Version != edit.Version {
 			return model.DraftPackage{}, fmt.Errorf("package is finalized or has changed: %w", apperr.ErrConflict)
 		}
 		if draft.BankImport != nil && draft.BankImport.Submission != nil {
@@ -184,7 +184,7 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 			if *edit.Excluded {
 				p.Status = model.DraftExcluded
 			}
-			draft, err = w.repo.Save(ctx, draft, false)
+			draft, err = w.repo.Save(ctx, draft, model.DraftPackageOpen)
 			if err != nil {
 				return model.DraftPackage{}, err
 			}
@@ -217,7 +217,7 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 				p.Status = model.DraftExcluded
 			}
 		}
-		draft, err = w.repo.Save(ctx, draft, false)
+		draft, err = w.repo.Save(ctx, draft, model.DraftPackageOpen)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
@@ -239,8 +239,11 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
-		if draft.BankImport != nil && draft.BankImport.Submission != nil && (draft.AppliedAt == nil || draft.BankImport.Rows != nil) {
+		if draft.BankImport != nil && draft.BankImport.Submission != nil {
 			return w.confirmBankImport(ctx, draft, version, selected)
+		}
+		if selected == nil {
+			return model.DraftPackage{}, missingDraftSelection()
 		}
 		if draft.AppliedAt != nil {
 			for _, p := range draft.Proposals {
@@ -253,7 +256,7 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 			}
 			return w.visible(ctx, draft)
 		}
-		order, err := w.prepareSelection(ctx, draft, version, selected)
+		order, err := w.prepareSelection(ctx, &draft, version, selected)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
@@ -265,7 +268,7 @@ func (s *TransactionDraftService) Confirm(ctx context.Context, userID, id string
 				draft.Proposals[i].Status = model.DraftSkipped
 			}
 		}
-		draft, err = w.repo.Save(ctx, draft, true)
+		draft, err = w.repo.Save(ctx, draft, model.DraftPackageApplied)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}
@@ -299,22 +302,28 @@ func (w draftWork) writeDraftProposal(ctx context.Context, draft model.DraftPack
 	return w.tx.writeUpdate(ctx, draft.AuthorID, *p.After, tags)
 }
 
-func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackage, version int64, selected map[string]bool) ([]int, error) {
-	if draft.AppliedAt != nil || draft.Version != version {
+func (w draftWork) prepareSelection(ctx context.Context, draft *model.DraftPackage, version int64, selected map[string]bool) ([]int, error) {
+	if draft.Status() != model.DraftPackageOpen || draft.Version != version {
 		return nil, fmt.Errorf("package is finalized or has changed: %w", apperr.ErrConflict)
+	}
+	if draft.BankImport != nil && draft.BankImport.Submission != nil {
+		return w.prepareBankImportSelection(ctx, draft, selected)
+	}
+	if selected == nil {
+		return nil, missingDraftSelection()
 	}
 	if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
 		return nil, err
 	}
 	order := draftPreparationOrder(draft.Proposals, selected)
 	if draft.ExpenseCostFilter != nil {
-		return w.prepareExpenseCostSelection(ctx, draft, order)
+		return w.prepareExpenseCostSelection(ctx, *draft, order)
 	}
 	conflict := &DraftConfirmationConflict{}
 	for _, i := range order {
 		p := &draft.Proposals[i]
 		if p.Status != model.DraftPending {
-			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, model.DraftNotPending})
+			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{ProposalID: p.ID, Reason: model.DraftNotPending})
 			continue
 		}
 		err := w.requireSnapshotAccess(ctx, draft.AuthorID, *p)
@@ -328,20 +337,20 @@ func (w draftWork) prepareSelection(ctx context.Context, draft model.DraftPackag
 		if reason == "" {
 			return nil, err
 		}
-		conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{p.ID, reason})
+		conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{ProposalID: p.ID, Reason: reason})
 	}
 	if len(conflict.Proposals) > 0 {
 		return nil, conflict
-	}
-	if draft.BankImport != nil {
-		return order, w.checkBankImportIdentities(ctx, draft, order)
 	}
 	return order, nil
 }
 
 func draftSelection(version int64, ids []string) (map[string]bool, error) {
-	if version < 1 || len(ids) == 0 || len(ids) > maxDraftProposals {
-		return nil, fmt.Errorf("version and selected proposals are required: %w", apperr.ErrValidation)
+	if version < 1 || len(ids) > maxDraftProposals || (ids != nil && len(ids) == 0) {
+		return nil, missingDraftSelection()
+	}
+	if ids == nil {
+		return nil, nil
 	}
 	selected := make(map[string]bool, len(ids))
 	for _, raw := range ids {
@@ -352,6 +361,10 @@ func draftSelection(version int64, ids []string) (map[string]bool, error) {
 		selected[id.String()] = true
 	}
 	return selected, nil
+}
+
+func missingDraftSelection() error {
+	return fmt.Errorf("version and selected proposals are required: %w", apperr.ErrValidation)
 }
 
 func validateSelectedIDs(proposals []model.DraftProposal, selected map[string]bool) error {
@@ -457,6 +470,8 @@ func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model
 	}
 	if draft.ExpenseCostFilter != nil {
 		draft.ExpenseCost = summarizeDraftExpenseCost(draft.Proposals)
+	} else if draft.AppliedAt != nil || draft.BankImport != nil {
+		draft.AppliedTotals = summarizeAppliedDraft(draft.Proposals)
 	}
 	return draft, nil
 }

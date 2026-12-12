@@ -38,7 +38,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	initial := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, start)
 	require.NotEmpty(t, initial.PackageID)
 	require.Equal(t, "https://wallet.example/transaction-draft-packages/"+initial.PackageID, initial.ReviewURL)
-	require.Equal(t, 2, initial.NewRows)
+	require.Equal(t, 3, initial.NewRows)
 	require.Equal(t, 2, initial.DisputedRows)
 	path := draftPath + "/" + initial.PackageID
 	var draft testDraft
@@ -64,7 +64,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	require.Equal(t, initial.PackageID, refined.PackageID)
 	require.Equal(t, initial.ReviewURL, refined.ReviewURL)
 	require.Equal(t, initial.Version+1, refined.Version)
-	require.Equal(t, 3, refined.NewRows)
+	require.Equal(t, 4, refined.NewRows)
 	require.Equal(t, 1, refined.DisputedRows)
 	f.call(t, http.MethodGet, path, f.otherToken, nil, http.StatusOK, &draft)
 	require.JSONEq(t, string(refined.Review), string(draft.Diagnostics))
@@ -75,25 +75,23 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	require.Equal(t, "matched", review.Reconciliation[2].Status)
 	require.Equal(t, 1, f.count(t))
 
-	require.Len(t, draft.Proposals, 3)
-	selection := confirmDraftBody(draft, 0, 1)
+	require.Len(t, draft.Proposals, 4)
+	selection := confirmDraftBody(draft, 1, 2)
 	var applied, repeated testDraft
 	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, selection, http.StatusOK, &applied)
-	require.Equal(t, "draft", applied.Status)
-	require.Len(t, applied.Proposals, 3)
+	require.Equal(t, "applied", applied.Status)
+	require.Len(t, applied.Proposals, 2)
 	require.Equal(t, model.DraftApplied, applied.Proposals[0].Status)
 	require.Equal(t, model.DraftApplied, applied.Proposals[1].Status)
-	require.Equal(t, model.DraftPending, applied.Proposals[2].Status)
-	require.Empty(t, applied.Proposals[2].AppliedTransactionID)
+	require.Equal(t, model.BankImportSkipped, bankRows(t, applied.Diagnostics).Rows[3].Status)
 	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, selection, http.StatusOK, &repeated)
 	require.Equal(t, applied.Version, repeated.Version)
 	require.Equal(t, applied.Proposals, repeated.Proposals)
 	require.JSONEq(t, string(applied.Diagnostics), string(repeated.Diagnostics))
-	for _, args := range []map[string]any{start, refine} {
-		retry := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, args)
-		require.Equal(t, initial.PackageID, retry.PackageID)
-		require.Equal(t, applied.Version, retry.Version)
-	}
+	retry := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, start)
+	require.Equal(t, initial.PackageID, retry.PackageID)
+	require.Equal(t, applied.Version, retry.Version)
+	rejectFinancialMCP(t, session, bankImportTool, refine, "changed")
 	var written []testDraftTransaction
 	f.call(t, http.MethodGet, "/api/transactions?account_ids="+f.shared, f.otherToken, nil, http.StatusOK, &written)
 	require.Len(t, written, 3)
