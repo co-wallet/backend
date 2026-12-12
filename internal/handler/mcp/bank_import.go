@@ -20,24 +20,51 @@ type bankImportRequest struct {
 	Controls  []bankImportControl `json:"controls,omitempty" jsonschema:"Optional totals printed by the bank for reconciliation."`
 }
 
+type bankDraftWriter interface {
+	PrepareBankImport(context.Context, string, model.BankImportRequest, int64) (model.DraftPackage, error)
+	EditBankImportRow(context.Context, string, string, model.BankImportRowEdit) (model.DraftPackage, error)
+}
+
 type bankImportRow struct {
-	AccountID                string                `json:"accountId,omitempty" jsonschema:"Source account ID from list_accounts."`
-	AccountName              string                `json:"accountName,omitempty" jsonschema:"Source account name when its ID is unknown."`
-	Date                     string                `json:"date,omitempty" jsonschema:"Recognized calendar date in YYYY-MM-DD format. Omit if unknown."`
-	Type                     model.TransactionType `json:"type,omitempty" jsonschema:"Known expense, income, or transfer. Omit if unclear. A cash withdrawal to a known cash account is a transfer. Never guess the destination account."`
-	SignedAmount             *float64              `json:"signedAmount,omitempty" jsonschema:"Keep the readable sign as printed for the shown account, including positive credits and negative debits. Omit only when unreadable."`
-	Currency                 string                `json:"currency,omitempty"`
-	ToAccountID              string                `json:"toAccountId,omitempty"`
-	ToAccountName            string                `json:"toAccountName,omitempty"`
-	ToCurrency               string                `json:"toCurrency,omitempty"`
-	ToAmount                 *float64              `json:"toAmount,omitempty" jsonschema:"Positive amount credited to the destination account for a transfer."`
-	Description              string                `json:"description,omitempty"`
-	Bank                     string                `json:"bank,omitempty" jsonschema:"Bank name paired with bankOperationId."`
-	BankOperationID          string                `json:"bankOperationId,omitempty" jsonschema:"Stable operation ID issued by the bank, if available."`
-	ScreenshotID             string                `json:"screenshotId,omitempty" jsonschema:"For every screenshot row, send its original image's stable opaque identifier. Reuse it on repeat submissions."`
-	ScreenshotRow            int                   `json:"screenshotRow,omitempty" jsonschema:"One-based row position on that screenshot. Count unreadable rows too."`
-	Excluded                 bool                  `json:"excluded,omitempty" jsonschema:"Legacy field. co-wallet ignores this flag for new submissions. The user can exclude a row in the review screen."`
-	IncludePossibleDuplicate bool                  `json:"includePossibleDuplicate,omitempty" jsonschema:"Legacy field. The user can restore a duplicate in the review screen."`
+	bankTransactionFields
+	Bank                     string `json:"bank,omitempty" jsonschema:"Bank name paired with bankOperationId."`
+	BankOperationID          string `json:"bankOperationId,omitempty" jsonschema:"Stable operation ID issued by the bank, if available."`
+	ScreenshotID             string `json:"screenshotId,omitempty" jsonschema:"For every screenshot row, send its original image's stable opaque identifier. Reuse it on repeat submissions."`
+	ScreenshotRow            int    `json:"screenshotRow,omitempty" jsonschema:"One-based row position on that screenshot. Count unreadable rows too."`
+	Excluded                 bool   `json:"excluded,omitempty" jsonschema:"Legacy field. co-wallet ignores this flag for new submissions. The user can exclude a row in the review screen."`
+	IncludePossibleDuplicate bool   `json:"includePossibleDuplicate,omitempty" jsonschema:"Legacy field. The user can restore a duplicate in the review screen."`
+}
+
+type bankTransactionFields struct {
+	AccountID             string                `json:"accountId,omitempty" jsonschema:"Source account ID from list_accounts."`
+	AccountName           string                `json:"accountName,omitempty" jsonschema:"Source account name when its ID is unknown."`
+	Date                  string                `json:"date,omitempty" jsonschema:"Recognized calendar date in YYYY-MM-DD format. Omit if unknown."`
+	Type                  model.TransactionType `json:"type,omitempty" jsonschema:"Known expense, income, or transfer. Omit if unclear. A cash withdrawal to a known cash account is a transfer. Never guess the destination account."`
+	SignedAmount          *float64              `json:"signedAmount,omitempty" jsonschema:"Keep the readable sign as printed for the shown account, including positive credits and negative debits. Omit only when unreadable."`
+	Currency              string                `json:"currency,omitempty"`
+	ToAccountID           string                `json:"toAccountId,omitempty"`
+	ToAccountName         string                `json:"toAccountName,omitempty"`
+	ToCurrency            string                `json:"toCurrency,omitempty"`
+	ToAmount              *float64              `json:"toAmount,omitempty" jsonschema:"Positive amount credited to the destination account for a transfer."`
+	Description           string                `json:"description,omitempty"`
+	CategoryID            *string               `json:"categoryId,omitempty" jsonschema:"Category UUID from list_categories matching the transaction type. Omit if unclear."`
+	Tags                  []string              `json:"tags,omitempty" jsonschema:"Up to 10 tag names."`
+	ExchangeRate          *float64              `json:"exchangeRate,omitempty" jsonschema:"Explicit exchange rate with up to six decimal places."`
+	DefaultCurrency       *string               `json:"defaultCurrency,omitempty" jsonschema:"Reporting currency as a three-letter ISO code."`
+	DefaultCurrencyAmount *float64              `json:"defaultCurrencyAmount,omitempty" jsonschema:"Transaction amount in defaultCurrency, with up to four decimal places."`
+	Shares                []bankImportShare     `json:"shares,omitempty" jsonschema:"Manual shares for account members. Omit for the default split."`
+}
+
+type bankImportShare struct {
+	UserID string  `json:"userId" jsonschema:"User ID from list_account_members."`
+	Amount float64 `json:"amount" jsonschema:"Share in the source currency. Shares must sum to the transaction amount."`
+}
+
+type bankImportEditRequest struct {
+	draftLookup
+	Version  int64                 `json:"version" jsonschema:"Current package version from get_draft_package."`
+	Position int                   `json:"position" jsonschema:"One-based diagnostics.rows position. Do not use proposalPosition."`
+	Row      bankTransactionFields `json:"row" jsonschema:"Complete replacement of the editable transaction fields. Copy fields to keep from get_draft_package. Omit optional fields to clear them. Original bank and screenshot identifiers are preserved."`
 }
 
 type bankImportControl struct {
@@ -55,40 +82,57 @@ type bankImportResult struct {
 	Review       *service.BankImportDiagnostics `json:"review,omitempty"`
 }
 
-func registerBankImportTool(server *mcp.Server, drafts draftPreparer, links draftLinks) {
+func registerBankImportTools(server *mcp.Server, drafts bankDraftWriter, links draftLinks) {
 	registerTool(server, &mcp.Tool{
-		Name: "prepare_bank_import", Description: "Prepare a co-wallet draft from all visible bank screenshot rows. Preserve each screenshot and row number, readable fields and signs. Leave unknown fields empty. co-wallet keeps all rows for review. The user resolves exclusions and duplicates and confirms the selected operations in co-wallet.",
+		Name: "prepare_bank_import", Description: "Prepare a co-wallet draft from all visible bank statement rows. Preserve each screenshot and row number, readable fields and signs. Use list_categories to resolve known categories and list_transactions to inspect similar saved transactions. Leave unknown fields empty. The user reviews and confirms the selected operations in co-wallet.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr.To(true), IdempotentHint: true},
 	}, func(ctx context.Context, userID string, input bankImportRequest) (bankImportResult, error) {
 		draft, err := drafts.PrepareBankImport(ctx, userID, input.request(), input.Version)
 		if err != nil {
 			return bankImportResult{}, err
 		}
-		result := bankImportResult{draftLink: links.to(draft.DraftPackageSummary), Status: draft.Status()}
-		if len(draft.Diagnostics) != 0 {
-			var review service.BankImportDiagnostics
-			if err := json.Unmarshal(draft.Diagnostics, &review); err != nil {
-				return bankImportResult{}, fmt.Errorf("decode bank import diagnostics: %w", err)
-			}
-			result.NewRows, result.DisputedRows, result.Review = review.NewRows, review.DisputedRows, &review
-		}
-		return result, nil
+		return links.bankImportResult(draft)
 	})
+	registerTool(server, &mcp.Tool{
+		Name: "edit_bank_import_row", Description: "Replace the editable transaction fields of one row in the connected user's open bank draft. Load the row and version with get_draft_package first. The user confirms the selected operations in co-wallet.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr.To(true), IdempotentHint: true},
+	}, func(ctx context.Context, userID string, input bankImportEditRequest) (bankImportResult, error) {
+		id, err := parseToolUUID("packageId", input.PackageID)
+		if err != nil {
+			return bankImportResult{}, err
+		}
+		row := input.Row.modelRow()
+		draft, err := drafts.EditBankImportRow(ctx, userID, id, model.BankImportRowEdit{
+			Version: input.Version, Position: input.Position, Row: &row, Details: input.Row.details(),
+		})
+		if err != nil {
+			return bankImportResult{}, err
+		}
+		return links.bankImportResult(draft)
+	})
+}
+
+func (links draftLinks) bankImportResult(draft model.DraftPackage) (bankImportResult, error) {
+	result := bankImportResult{draftLink: links.to(draft.DraftPackageSummary), Status: draft.Status()}
+	if len(draft.Diagnostics) != 0 {
+		var review service.BankImportDiagnostics
+		if err := json.Unmarshal(draft.Diagnostics, &review); err != nil {
+			return bankImportResult{}, fmt.Errorf("decode bank import diagnostics: %w", err)
+		}
+		result.NewRows, result.DisputedRows, result.Review = review.NewRows, review.DisputedRows, &review
+	}
+	return result, nil
 }
 
 func (in bankImportRequest) request() model.BankImportRequest {
 	out := model.BankImportRequest{ExistingPackageID: in.PackageID, Rows: make([]model.BankImportRow, 0, len(in.Rows))}
 	for _, row := range in.Rows {
-		// Review treats an unparseable date as missing and reports it on that row.
-		date, _ := time.Parse(time.DateOnly, row.Date)
-		out.Rows = append(out.Rows, model.BankImportRow{
-			AccountID: row.AccountID, AccountName: row.AccountName, Date: date, Type: row.Type,
-			SignedAmount: row.SignedAmount, Currency: row.Currency, ToAmount: row.ToAmount,
-			ToAccountID: row.ToAccountID, ToAccountName: row.ToAccountName, ToCurrency: row.ToCurrency,
-			Description: row.Description, Bank: row.Bank, BankOperationID: row.BankOperationID,
-			ScreenshotID: row.ScreenshotID, ScreenshotRow: row.ScreenshotRow, Excluded: row.Excluded,
-			IncludePossibleDuplicate: row.IncludePossibleDuplicate,
-		})
+		item := row.modelRow()
+		item.Bank, item.BankOperationID = row.Bank, row.BankOperationID
+		item.ScreenshotID, item.ScreenshotRow = row.ScreenshotID, row.ScreenshotRow
+		item.Excluded, item.IncludePossibleDuplicate = row.Excluded, row.IncludePossibleDuplicate
+		item.BankImportTransactionDetails = row.details()
+		out.Rows = append(out.Rows, item)
 	}
 	for _, control := range in.Controls {
 		out.Controls = append(out.Controls, model.BankImportControl{
@@ -97,4 +141,29 @@ func (in bankImportRequest) request() model.BankImportRequest {
 		})
 	}
 	return out
+}
+
+func (r bankTransactionFields) modelRow() model.BankImportRow {
+	// An unparseable date remains a diagnostic on the row.
+	date, _ := time.Parse(time.DateOnly, r.Date)
+	return model.BankImportRow{
+		AccountID: r.AccountID, AccountName: r.AccountName, Date: date, Type: r.Type,
+		SignedAmount: r.SignedAmount, Currency: r.Currency, ToAmount: r.ToAmount,
+		ToAccountID: r.ToAccountID, ToAccountName: r.ToAccountName, ToCurrency: r.ToCurrency,
+		Description: r.Description,
+	}
+}
+
+func (r bankTransactionFields) details() *model.BankImportTransactionDetails {
+	if r.CategoryID == nil && r.ExchangeRate == nil && r.DefaultCurrency == nil && r.DefaultCurrencyAmount == nil && len(r.Tags) == 0 && len(r.Shares) == 0 {
+		return nil
+	}
+	var shares []model.ShareReq
+	for _, share := range r.Shares {
+		shares = append(shares, model.ShareReq(share))
+	}
+	return &model.BankImportTransactionDetails{
+		CategoryID: r.CategoryID, Tags: r.Tags, ExchangeRate: r.ExchangeRate,
+		DefaultCurrency: r.DefaultCurrency, DefaultCurrencyAmount: r.DefaultCurrencyAmount, Shares: shares,
+	}
 }

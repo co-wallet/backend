@@ -65,6 +65,8 @@ type BankImportRow struct {
 	ScreenshotRow int
 	// Legacy fields retained to recognize previously saved submissions.
 	Excluded, IncludePossibleDuplicate bool
+	// Optional transaction fields supplied when preparing the row.
+	*BankImportTransactionDetails
 }
 
 type BankImportGroup struct {

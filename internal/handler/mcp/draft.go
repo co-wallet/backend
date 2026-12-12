@@ -98,7 +98,7 @@ func registerDraftTools(server *mcp.Server, drafts draftReader, links draftLinks
 		return out, nil
 	})
 	registerTool(server, &mcp.Tool{
-		Name: "get_draft_package", Description: "Get the connected user's draft package by ID even after it is applied or rejected. Returns status, readable rows and warnings, and any applied totals. Use the current version to preview balances for an open package.",
+		Name: "get_draft_package", Description: "Get the connected user's draft package by ID even after it is applied or rejected. Returns status, readable rows and warnings, and any applied totals. Use the current version to edit a bank row or preview balances for an open package.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, userID string, input draftLookup) (draftDetails, error) {
 		id, err := parseToolUUID("packageId", input.PackageID)

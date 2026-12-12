@@ -84,7 +84,6 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 	for i, row := range req.Rows {
 		items[i] = prepareBankImportRow(row, i+1, accounts)
 		items[i].state = states[i+1]
-		items[i].Details = items[i].state.Details
 		items[i].applyTransactionDetails()
 	}
 	candidates, err := s.findCandidates(ctx, userID, req.ExistingPackageID, items)
@@ -111,6 +110,10 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 }
 
 func (i *bankImportItem) applyTransactionDetails() {
+	i.Details = i.BankImportTransactionDetails
+	if i.state.Corrected {
+		i.Details = i.state.Details
+	}
 	if i.create == nil {
 		return
 	}
