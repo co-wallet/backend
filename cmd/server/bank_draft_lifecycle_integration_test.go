@@ -230,8 +230,11 @@ func TestBankDraftRechecksAccessAndRowMetadata(t *testing.T) {
 	require.True(t, *invalid.Selected)
 	require.Contains(t, invalid.Reasons, "invalid_proposal")
 	require.Zero(t, invalid.ProposalPosition)
+	version := map[string]any{"version": edited.Version}
+	response := f.call(t, http.MethodPost, path+"/confirm", f.otherToken, version, http.StatusConflict, nil)
+	require.JSONEq(t, `{"error":"selected proposals cannot be applied","conflicts":[{"position":1,"reason":"invalid_proposal"},{"position":2,"reason":"invalid_proposal"}]}`, response.Body.String())
 	require.NoError(t, f.accounts.RemoveMember(t.Context(), f.shared, f.otherID))
-	response := f.call(t, http.MethodPost, path+"/confirm", f.otherToken, map[string]any{"version": edited.Version}, http.StatusConflict, nil)
+	response = f.call(t, http.MethodPost, path+"/confirm", f.otherToken, version, http.StatusConflict, nil)
 	require.JSONEq(t, `{"error":"selected proposals cannot be applied","conflicts":[{"position":1,"reason":"access_changed"},{"position":2,"reason":"access_changed"}]}`, response.Body.String())
 	require.Zero(t, f.count(t))
 	var open testDraft
