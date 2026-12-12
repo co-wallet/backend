@@ -145,6 +145,34 @@ func TestBankImportLegacyExclusionRequiresDecision(t *testing.T) {
 	require.NotContains(t, restored.Reasons, "legacy_exclusion_needs_decision")
 }
 
+func TestBankImportRevalidatesLegacyExclusionWhenSaving(t *testing.T) {
+	f := newDraftTestFixture(t)
+	session := connectFinancialMCP(t, f, f.ownerID)
+	row := map[string]any{"accountId": f.shared, "currency": "RUB", "type": "income", "date": "2026-12-04",
+		"signedAmount": 150, "description": "Выплата", "screenshotId": "old-statement", "screenshotRow": 1}
+	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{"rows": []map[string]any{row}})
+	_, err := f.pool.Exec(t.Context(), `UPDATE transaction_draft_packages SET
+		bank_import_state = jsonb_set(bank_import_state, '{Rows}', '{"1":{"Decision":"legacy_review"}}'),
+		diagnostics = jsonb_set(diagnostics, '{rows,0}', (diagnostics#>'{rows,0}') - 'proposalPosition' ||
+			'{"status":"needs_clarification","selected":true,"reasons":["legacy_exclusion_needs_decision"]}'::jsonb),
+		proposals = '[]'
+		WHERE id = $1`, link.PackageID)
+	require.NoError(t, err)
+	path := draftPath + "/" + link.PackageID
+	var draft testDraft
+	delete(row, "screenshotId")
+	delete(row, "screenshotRow")
+	f.call(t, http.MethodPatch, path+"/bank-rows/1", f.ownerToken, map[string]any{"version": link.Version, "row": row}, http.StatusOK, &draft)
+	f.call(t, http.MethodGet, path, f.ownerToken, nil, http.StatusOK, &draft)
+	saved := bankRows(t, draft.Diagnostics).Rows[0]
+	require.Equal(t, model.BankImportSelected, saved.Status)
+	require.True(t, *saved.Selected)
+	require.Empty(t, saved.Reasons)
+	require.Equal(t, 1, saved.ProposalPosition)
+	f.call(t, http.MethodPost, path+"/balance-preview", f.ownerToken, map[string]any{"version": draft.Version}, http.StatusOK, nil)
+	require.Zero(t, f.count(t))
+}
+
 func TestBankImportManuallyIncludedSavedDuplicate(t *testing.T) {
 	f := newDraftTestFixture(t)
 	session := connectFinancialMCP(t, f, f.ownerID)
