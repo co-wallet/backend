@@ -45,10 +45,6 @@ func matchBankImportRows(items []bankImportItem, saved []model.BankImportCandida
 		case item.state.Decision == model.BankImportExclude:
 			item.Status = model.BankImportExcluded
 			item.Reasons = append(item.Reasons, "excluded_by_user")
-		case item.state.Decision == model.BankImportLegacyReview:
-			item.Reasons = append(item.Reasons, "legacy_exclusion_needs_decision")
-			item.Selected = true
-			item.create = nil
 		default:
 			item.Selected = item.Status != model.BankImportAlreadyAccounted
 		}
@@ -139,7 +135,7 @@ func (i *bankImportItem) applyMatches(m bankImportMatches) {
 }
 
 func (i bankImportItem) blocked() bool {
-	return i.state.Decision == model.BankImportExclude || i.state.Decision == model.BankImportLegacyReview
+	return i.state.Decision == model.BankImportExclude
 }
 
 func appendImportMatch(matches []model.BankImportMatch, candidate importMatchCandidate, reason string) []model.BankImportMatch {

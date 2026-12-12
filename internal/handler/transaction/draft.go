@@ -29,6 +29,7 @@ type draftService interface {
 	Confirm(context.Context, string, string, int64, []string) (model.DraftPackage, error)
 	RejectBankImport(context.Context, string, string, int64) (model.DraftPackage, error)
 	ProjectBalances(context.Context, string, string, int64, []string) ([]model.DraftBalanceProjection, error)
+	EstimateBankImportBalances(context.Context, string, string, int64) ([]model.DraftBalanceProjection, error)
 }
 
 type DraftHandler struct {
@@ -49,6 +50,7 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Post("/{packageID}/confirm", h.confirm)
 	r.Post("/{packageID}/reject", versionedDraftAction(h.drafts.RejectBankImport))
 	r.Post("/{packageID}/balance-preview", h.balancePreview)
+	r.Post("/{packageID}/balance-estimate", h.balanceEstimate)
 }
 
 func noStoreDraft(next http.Handler) http.Handler {
@@ -197,6 +199,21 @@ func (h *DraftHandler) balancePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := h.drafts.ProjectBalances(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), req.Version, req.ProposalIDs)
+	if err != nil {
+		writeDraftError(w, err)
+		return
+	}
+	httputil.JSONResponse(w, draftview.Balances(rows), http.StatusOK)
+}
+
+func (h *DraftHandler) balanceEstimate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version int64 `json:"version"`
+	}
+	if !decodeDraft(w, r, &req) {
+		return
+	}
+	rows, err := h.drafts.EstimateBankImportBalances(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), req.Version)
 	if err != nil {
 		writeDraftError(w, err)
 		return

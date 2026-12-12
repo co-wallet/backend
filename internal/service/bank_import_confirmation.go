@@ -58,7 +58,8 @@ func sameBankConfirmation(draft model.DraftPackage, version int64, selected map[
 }
 
 func (w draftWork) prepareBankImportSelection(ctx context.Context, draft *model.DraftPackage, selected map[string]bool) ([]int, error) {
-	if err := validateSelectedIDs(draft.Proposals, selected); err != nil {
+	originalProposals := draft.Proposals
+	if err := validateSelectedIDs(originalProposals, selected); err != nil {
 		return nil, err
 	}
 	if err := describeLegacyBankImport(draft); err != nil {
@@ -76,19 +77,19 @@ func (w draftWork) prepareBankImportSelection(ctx context.Context, draft *model.
 	if err := setBankImportReport(draft, report); err != nil {
 		return nil, err
 	}
-	order, err := w.validateBankImportSelection(ctx, *draft, report, selected)
+	order, err := w.validateBankImportSelection(ctx, *draft, report, originalProposals, selected)
 	if err != nil {
 		return nil, err
 	}
 	return order, w.checkBankImportIdentities(ctx, *draft, report, order)
 }
 
-func (w draftWork) validateBankImportSelection(ctx context.Context, draft model.DraftPackage, report BankImportDiagnostics, selected map[string]bool) ([]int, error) {
+func (w draftWork) validateBankImportSelection(ctx context.Context, draft model.DraftPackage, report BankImportDiagnostics, originalProposals []model.DraftProposal, selected map[string]bool) ([]int, error) {
 	order := make([]int, 0, len(draft.Proposals))
 	conflict := &DraftConfirmationConflict{}
 	for _, row := range report.Rows {
 		index := row.ProposalPosition - 1
-		if !isRequestedBankRow(row, draft.Proposals, selected) {
+		if !isRequestedBankRow(row, originalProposals, selected) {
 			continue
 		}
 		var proposal *model.DraftProposal
@@ -124,7 +125,7 @@ func rowConflict(position int, proposal *model.DraftProposal, reason model.Draft
 }
 
 func isRequestedBankRow(row bankImportRowDiagnostic, proposals []model.DraftProposal, selected map[string]bool) bool {
-	if selected != nil && row.ProposalPosition > 0 {
+	if selected != nil && row.ProposalPosition > 0 && row.ProposalPosition <= len(proposals) {
 		return selected[proposals[row.ProposalPosition-1].ID]
 	}
 	return *row.Selected
@@ -155,10 +156,11 @@ func bankRowConflict(err error) (model.DraftConflictReason, error) {
 	return "", err
 }
 
-// Before possible matches were selected by default, their review had no proposal.
-// Regenerate it from the saved row only when the user is working with such a package.
+// Some older rows have no proposal because their historical status blocked preparation.
+// Rebuild the proposal from current fields before validation.
 func (w draftWork) restoreLegacyBankProposal(ctx context.Context, draft *model.DraftPackage, row *bankImportRowDiagnostic) error {
-	if row.ProposalPosition != 0 || row.Status != model.BankImportPossibleDuplicate || !*row.Selected {
+	legacy := row.Status == model.BankImportPossibleDuplicate || slices.Contains(row.Reasons, legacyBankExclusionReason)
+	if row.ProposalPosition != 0 || !legacy || !*row.Selected {
 		return nil
 	}
 	accounts, err := w.bankImport.accounts.ListByUser(ctx, draft.AuthorID)
@@ -166,6 +168,8 @@ func (w draftWork) restoreLegacyBankProposal(ctx context.Context, draft *model.D
 		return err
 	}
 	item := prepareBankImportRow(draft.BankImport.Submission.Rows[row.Position-1], row.Position, accounts)
+	item.state = draft.BankImport.Rows[row.Position]
+	item.applyTransactionDetails()
 	if item.create == nil {
 		return nil
 	}

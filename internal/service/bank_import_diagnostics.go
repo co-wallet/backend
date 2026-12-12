@@ -229,9 +229,11 @@ func describeLegacyBankExclusion(row *bankImportRowDiagnostic, proposals []model
 	row.Status = model.BankImportNeedsClarification
 	row.ProposalPosition = 0
 	row.Reasons = slices.DeleteFunc(row.Reasons, func(reason string) bool { return reason == "excluded_by_user" })
-	row.Reasons = append(row.Reasons, "legacy_exclusion_needs_decision")
+	row.Reasons = append(row.Reasons, legacyBankExclusionReason)
 	return true
 }
+
+const legacyBankExclusionReason = "legacy_exclusion_needs_decision"
 
 func describeBankImportMatches(matches []model.BankImportMatch) []bankImportMatchDiagnostic {
 	out := make([]bankImportMatchDiagnostic, 0, len(matches))
