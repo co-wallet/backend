@@ -112,6 +112,11 @@ type BankImportMatch struct {
 	SourceAccountID, DestinationAccountID string
 }
 
+type SavedBankImportMatch struct {
+	Reason      string
+	Transaction Transaction
+}
+
 type BankImportRowReview struct {
 	Position int
 	// ProposalPosition is one-based for rows with a pending or applied proposal.

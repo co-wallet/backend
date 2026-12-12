@@ -55,10 +55,14 @@ func (i *bankImportItem) match(batch, saved []importMatchCandidate, items []bank
 	current := batch[i.Position-1].importMatchData
 	matches := i.batchMatches(current, batch, items)
 	// Reconciliation covers the entire statement, including applied and excluded rows.
-	if i.state.AppliedProposalID != "" || i.blocked() {
+	if i.state.AppliedProposalID != "" {
 		return
 	}
 	matches.addSaved(current, saved)
+	if i.blocked() {
+		i.Matches = slices.Concat(matches.accounted, matches.conflicts, matches.exact, matches.possible)
+		return
+	}
 	i.applyMatches(matches)
 }
 
@@ -116,7 +120,9 @@ func (m *bankImportMatches) addSaved(current importMatchData, saved []importMatc
 func (i *bankImportItem) applyMatches(m bankImportMatches) {
 	switch {
 	case len(m.conflicts) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportNeedsClarification, []string{"source_identity_conflict"}, m.conflicts
+		i.Status = model.BankImportNeedsClarification
+		i.Reasons = []string{"source_identity_conflict"}
+		i.Matches = slices.Concat(m.conflicts, m.accounted, m.possible)
 		// Source identity conflicts require an explicit decision before creating an operation.
 		if i.state.Decision != model.BankImportRestore {
 			i.create = nil
@@ -124,7 +130,9 @@ func (i *bankImportItem) applyMatches(m bankImportMatches) {
 	case i.state.Decision == model.BankImportRestore:
 		i.Status, i.Matches = model.BankImportSelected, slices.Concat(m.accounted, m.exact, m.possible)
 	case len(m.exact) > 0:
-		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"repeated_input"}, m.exact
+		i.Status = model.BankImportAlreadyAccounted
+		i.Reasons = []string{"repeated_input"}
+		i.Matches = slices.Concat(m.exact, m.accounted, m.possible)
 	case len(m.accounted) > 0:
 		i.Status, i.Reasons, i.Matches = model.BankImportAlreadyAccounted, []string{"exact_duplicate"}, m.accounted
 	case len(m.possible) > 0:

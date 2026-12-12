@@ -70,3 +70,26 @@ func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
 	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
 	writeDraft(w, result, http.StatusOK, err)
 }
+
+type savedBankMatchResponse struct {
+	Reason      string                    `json:"reason"`
+	Transaction *draftTransactionResponse `json:"transaction"`
+}
+
+func (h *DraftHandler) savedBankMatches(w http.ResponseWriter, r *http.Request) {
+	position, err := strconv.Atoi(chi.URLParam(r, "position"))
+	if err != nil {
+		httputil.HandleServiceError(w, apperr.ErrNotFound)
+		return
+	}
+	matches, err := h.drafts.SavedBankImportMatches(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), position)
+	if err != nil {
+		httputil.HandleServiceError(w, err)
+		return
+	}
+	response := make([]savedBankMatchResponse, 0, len(matches))
+	for _, match := range matches {
+		response = append(response, savedBankMatchResponse{Reason: match.Reason, Transaction: draftSnapshot(&match.Transaction)})
+	}
+	httputil.JSONResponse(w, response, http.StatusOK)
+}
