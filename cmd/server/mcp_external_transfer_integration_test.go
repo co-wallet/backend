@@ -112,7 +112,7 @@ func TestMCPExternalTransferWorkflow(t *testing.T) {
 				f.call(t, http.MethodPost, draftPath+"/"+edit.PackageID+"/confirm", f.ownerToken,
 					map[string]any{"version": edit.Version, "proposalIds": []string{editProposalID(t, f, edit.PackageID)}}, http.StatusOK, nil)
 			} else {
-				rejectFinancialMCP(t, session, transactionEditTool, map[string]any{"transactionId": id, "description": "Forbidden edit"}, "unavailable")
+				callFinancialMCP[mcpDraftLink](t, session, transactionEditTool, map[string]any{"transactionId": id, "description": "Recipient edit"})
 			}
 		})
 	}
