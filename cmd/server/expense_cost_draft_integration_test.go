@@ -122,7 +122,7 @@ func TestTransactionDraftExpenseCostLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	path := draftPath + "/" + draft.ID
 	f.call(t, http.MethodPatch, path+"/proposals/"+first.ID, f.otherToken,
-		map[string]any{"version": draft.Version, "update": map[string]float64{"defaultCurrencyAmount": 1}}, http.StatusBadRequest, nil)
+		map[string]any{"version": draft.Version, "create": draftNewTransaction(f.amd, 1)}, http.StatusBadRequest, nil)
 	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, confirmDraftBody(draft, 0, 1), http.StatusConflict, nil)
 
 	var applied, repeated testDraft
@@ -285,4 +285,54 @@ func TestTransactionDraftExpenseCostConcurrentHistoryWriter(t *testing.T) {
 	require.NoError(t, tx.Commit(t.Context()))
 	w = f.call(t, http.MethodPost, path, f.otherToken, confirmDraftBody(draft, 0), http.StatusConflict, nil)
 	require.Contains(t, w.Body.String(), "stale_cost_basis")
+}
+
+func TestTransactionDraftManualCostEdit(t *testing.T) {
+	f := newCostDraftFixture(t)
+	draft := f.prepare(t, f.completed)
+	path := draftPath + "/" + draft.ID
+	var excluded testDraft
+	f.call(t, http.MethodPatch, path+"/proposals/"+draft.Proposals[0].ID, f.otherToken, map[string]any{"version": draft.Version, "excluded": true}, http.StatusOK, &excluded)
+	f.call(t, http.MethodPatch, path+"/proposals/"+excluded.Proposals[0].ID, f.otherToken, map[string]any{"version": excluded.Version, "excluded": false}, http.StatusOK, &draft)
+	require.Equal(t, model.DraftPending, draft.Proposals[0].Status)
+	var edited testDraft
+	f.call(t, http.MethodPatch, path+"/proposals/"+draft.Proposals[0].ID, f.otherToken, map[string]any{
+		"version": draft.Version, "update": map[string]any{"amount": 4500, "description": "Manual edit", "defaultCurrency": "RUB", "defaultCurrencyAmount": 1234},
+	}, http.StatusOK, &edited)
+	require.Equal(t, 4500.0, edited.Proposals[0].After.Amount)
+	require.Equal(t, 1234.0, *edited.Proposals[0].After.DefaultCurrencyAmount)
+	var saved testDraftTransaction
+	f.call(t, http.MethodGet, "/api/transactions/"+f.completed, f.otherToken, nil, http.StatusOK, &saved)
+	require.Equal(t, 5000.0, saved.Amount)
+	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, confirmDraftBody(edited, 0), http.StatusOK, nil)
+	f.call(t, http.MethodGet, "/api/transactions/"+f.completed, f.otherToken, nil, http.StatusOK, &saved)
+	require.Equal(t, 4500.0, saved.Amount)
+	require.Equal(t, "Manual edit", *saved.Description)
+	require.Equal(t, 1234.0, *saved.DefaultCurrencyAmount)
+}
+
+func TestTransactionDraftManualCostReviewAndExclusion(t *testing.T) {
+	f := newCostDraftFixture(t)
+	draft := f.prepare(t, f.incomplete)
+	require.Equal(t, "review", draft.Proposals[0].Kind)
+	path := draftPath + "/" + draft.ID
+	var edited testDraft
+	f.call(t, http.MethodPatch, path+"/proposals/"+draft.Proposals[0].ID, f.otherToken, map[string]any{
+		"version": draft.Version, "update": map[string]any{"description": "Resolved", "defaultCurrency": "RUB", "defaultCurrencyAmount": 2500},
+	}, http.StatusOK, &edited)
+	require.Equal(t, "update", edited.Proposals[0].Kind)
+	require.Equal(t, model.DraftPending, edited.Proposals[0].Status)
+	var excluded testDraft
+	f.call(t, http.MethodPatch, path+"/proposals/"+edited.Proposals[0].ID, f.otherToken, map[string]any{
+		"version": edited.Version, "excluded": true,
+	}, http.StatusOK, &excluded)
+	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, confirmDraftBody(excluded, 0), http.StatusConflict, nil)
+	f.call(t, http.MethodPatch, path+"/proposals/"+excluded.Proposals[0].ID, f.otherToken, map[string]any{
+		"version": excluded.Version, "update": map[string]any{"description": "Still excluded", "defaultCurrencyAmount": 2600},
+	}, http.StatusOK, &edited)
+	require.Equal(t, model.DraftExcluded, edited.Proposals[0].Status)
+	f.call(t, http.MethodPost, path+"/confirm", f.otherToken, confirmDraftBody(edited, 0), http.StatusConflict, nil)
+	var saved testDraftTransaction
+	f.call(t, http.MethodGet, "/api/transactions/"+f.incomplete, f.otherToken, nil, http.StatusOK, &saved)
+	require.Equal(t, 2000.0, *saved.DefaultCurrencyAmount)
 }

@@ -167,8 +167,8 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 			return model.DraftPackage{}, apperr.ErrNotFound
 		}
 		p := &draft.Proposals[i]
-		if draft.ExpenseCostFilter != nil || (draft.ScenarioCost != nil && p.ExpenseCost != nil) {
-			if p.Kind != "update" || edit.Create != nil || edit.Update != nil || edit.Diagnostics != nil {
+		if p.ExpenseCost != nil && edit.Update == nil {
+			if p.Kind != "update" || edit.Create != nil || edit.Diagnostics != nil {
 				return model.DraftPackage{}, fmt.Errorf("recalculate the expense cost to change this proposal: %w", apperr.ErrValidation)
 			}
 			p.Status = model.DraftPending
@@ -180,6 +180,13 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 				return model.DraftPackage{}, err
 			}
 			return w.visible(ctx, draft)
+		}
+		if edit.Update != nil && p.ExpenseCost != nil {
+			p.Kind = "update"
+			p.ExpenseCost = nil
+			if p.Status == model.DraftSkipped {
+				p.Status = model.DraftPending
+			}
 		}
 		if (edit.Create != nil && p.Kind != "create") || (edit.Update != nil && p.Kind != "update") {
 			return model.DraftPackage{}, fmt.Errorf("proposal kind cannot change: %w", apperr.ErrValidation)
@@ -292,7 +299,7 @@ func (w draftWork) writeDraftProposal(ctx context.Context, draft model.DraftPack
 		}
 		return *p.Before, nil
 	}
-	if draft.ExpenseCostFilter != nil {
+	if draft.ExpenseCostFilter != nil && p.ExpenseCost != nil {
 		return w.transactions.UpdateExpenseBaseAmount(ctx, *p.After)
 	}
 	if p.Change.Create != nil {
@@ -320,7 +327,7 @@ func (w draftWork) prepareSelection(ctx context.Context, draft *model.DraftPacka
 	}
 	order := draftPreparationOrder(draft.Proposals, selected)
 	if draft.ExpenseCostFilter != nil {
-		return w.prepareExpenseCostSelection(ctx, *draft, order)
+		return w.prepareExpenseCostSelection(ctx, draft, order)
 	}
 	conflict := &DraftConfirmationConflict{}
 	for _, i := range order {
