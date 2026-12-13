@@ -66,6 +66,9 @@ type CreateTransactionReq struct {
 }
 
 type UpdateTransactionReq struct {
+	Type                  *TransactionType
+	Currency              *string
+	ClearFields           []string
 	AccountID             *string
 	ToAccountID           *string
 	Amount                *float64

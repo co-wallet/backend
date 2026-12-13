@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/co-wallet/backend/internal/handler/expensecost"
+	"github.com/co-wallet/backend/internal/model"
 	"github.com/co-wallet/backend/internal/ptr"
 )
 
@@ -26,6 +27,13 @@ type expenseCost struct {
 	ShareAmount          *float64  `json:"shareAmount,omitempty"`
 	KnownShareBaseAmount *float64  `json:"knownShareBaseAmount,omitempty"`
 	UnknownShareAmount   *float64  `json:"unknownShareAmount,omitempty"`
+}
+
+type prepareExpenseCostRequest struct {
+	expensecost.Selection
+	PackageID   string   `json:"packageId,omitempty" jsonschema:"Optional mixed transaction package to price after its proposed changes."`
+	Version     int64    `json:"version,omitempty" jsonschema:"Current package version, required with packageId."`
+	ProposalIDs []string `json:"proposalIds,omitempty" jsonschema:"Business proposal IDs to include in the FIFO scenario; omit for all pending business proposals."`
 }
 
 func registerExpenseCostTools(server *mcp.Server, cost costReader, drafts draftPreparer, links draftLinks) {
@@ -53,14 +61,19 @@ func registerExpenseCostTools(server *mcp.Server, cost costReader, drafts draftP
 		return out, nil
 	})
 	registerTool(server, &mcp.Tool{
-		Name: "prepare_expense_cost", Description: "Prepare a co-wallet review draft for the FIFO cost of selected saved expenses. Supply expense IDs or an explicit period. Return the link for review and confirmation in co-wallet.",
+		Name: "prepare_expense_cost", Description: "Prepare a co-wallet review draft for the FIFO cost of selected saved expenses. Supply expense IDs or an explicit period. With packageId and version, append FIFO corrections after the selected proposed additions, edits and deletions in that mixed package. openingRates confirm the cost of opening funds. Return the link for review and confirmation in co-wallet.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr.To(false), IdempotentHint: true},
-	}, func(ctx context.Context, userID string, input expensecost.Selection) (draftLink, error) {
+	}, func(ctx context.Context, userID string, input prepareExpenseCostRequest) (draftLink, error) {
 		filter, err := input.Filter()
 		if err != nil {
 			return draftLink{}, err
 		}
-		draft, err := drafts.PrepareExpenseCost(ctx, userID, filter)
+		var draft model.DraftPackage
+		if input.PackageID != "" {
+			draft, err = drafts.PrepareExpenseCostForDraft(ctx, userID, input.PackageID, input.Version, input.ProposalIDs, filter)
+		} else {
+			draft, err = drafts.PrepareExpenseCost(ctx, userID, filter)
+		}
 		if err != nil {
 			return draftLink{}, err
 		}

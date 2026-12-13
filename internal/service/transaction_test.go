@@ -634,12 +634,12 @@ func (s *TransactionServiceSuite) TestDelete_ExternallyCreatedTransferOwner() {
 	s.repo.EXPECT().Delete(ctx, "tx").Return(nil)
 	s.NoError(s.svc.Delete(ctx, "owner", "tx"))
 }
-func (s *TransactionServiceSuite) TestNonSourceCannotDeleteAndStrangerCannotEdit() {
+func (s *TransactionServiceSuite) TestStrangerCannotDeleteOrEditTransfer() {
 	ctx := context.Background()
 	tx := model.Transaction{ID: "tx", AccountID: "source", ToAccountID: ptr.To("dest"), Type: model.TransactionTypeTransfer}
 	s.repo.EXPECT().GetByID(ctx, "tx").Return(tx, nil).Times(2)
 	s.accountRepo.EXPECT().IsMember(ctx, "source", "recipient").Return(false, nil).Times(2)
-	s.accountRepo.EXPECT().IsMember(ctx, "dest", "recipient").Return(false, nil)
+	s.accountRepo.EXPECT().IsMember(ctx, "dest", "recipient").Return(false, nil).Times(2)
 	s.ErrorIs(s.svc.Delete(ctx, "recipient", "tx"), apperr.ErrForbidden)
 	_, err := s.svc.Update(ctx, "recipient", "tx", model.UpdateTransactionReq{Amount: ptr.To(1.0)})
 	s.ErrorIs(err, apperr.ErrForbidden)

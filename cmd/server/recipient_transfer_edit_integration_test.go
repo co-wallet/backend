@@ -40,8 +40,16 @@ func TestRecipientEditsTransfer(t *testing.T) {
 	require.Len(t, original.Tags, 1)
 	require.Len(t, original.Shares, 1)
 	require.Equal(t, 120.0, original.Shares[0].Amount)
+	var cleared struct {
+		Description *string
+		ToAmount    *float64
+	}
+	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"clearFields": []string{"description", "toAmount"}}, http.StatusOK, &cleared)
+	require.Nil(t, cleared.Description)
+	require.Nil(t, cleared.ToAmount)
+	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"clearFields": []string{"tags"}}, http.StatusForbidden, nil)
+	f.call(t, http.MethodPatch, path, f.otherToken, map[string]any{"clearFields": []string{"toAccountId"}}, http.StatusBadRequest, nil)
 	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"tags": []string{"No"}}, http.StatusForbidden, nil)
-	f.call(t, http.MethodDelete, path, f.ownerToken, nil, http.StatusForbidden, nil)
 	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"accountId": f.personal}, http.StatusForbidden, nil)
 	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"toAccountId": source}, http.StatusForbidden, nil)
 	f.call(t, http.MethodPatch, path, f.ownerToken, map[string]any{"amount": 0}, http.StatusBadRequest, nil)
@@ -53,6 +61,8 @@ func TestRecipientEditsTransfer(t *testing.T) {
 	require.Empty(t, review.Proposals[0].Before.Tags)
 	require.Empty(t, review.Proposals[0].After.Tags)
 	f.call(t, http.MethodPost, draftPath+"/"+draft.PackageID+"/confirm", f.ownerToken, confirmDraftBody(review, 0), http.StatusOK, nil)
+	f.call(t, http.MethodDelete, path, f.ownerToken, nil, http.StatusNoContent, nil)
+	f.call(t, http.MethodGet, path, f.ownerToken, nil, http.StatusNotFound, nil)
 }
 
 func TestRecipientEditsTransferCurrencies(t *testing.T) {

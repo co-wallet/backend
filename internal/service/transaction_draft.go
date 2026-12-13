@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -78,49 +77,41 @@ func (s *TransactionDraftService) withTx(ctx context.Context, fn func(draftWork)
 }
 
 func (s *TransactionDraftService) Create(ctx context.Context, userID, source string, diagnostics json.RawMessage, inputs []model.DraftProposalInput) (model.DraftPackage, error) {
+	draft, err := newTransactionDraft(userID, source, diagnostics, inputs)
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) { return w.prepareNewDraft(ctx, userID, draft) })
+}
+
+func newTransactionDraft(userID, source string, diagnostics json.RawMessage, inputs []model.DraftProposalInput) (model.DraftPackage, error) {
 	source = strings.TrimSpace(source)
-	if source == "" || source == model.ExpenseCostDraftSource || source == model.TransactionEditDraftSource || utf8.RuneCountInString(source) > 60 || strings.ContainsRune(source, 0) {
-		return model.DraftPackage{}, fmt.Errorf("invalid package source: %w", apperr.ErrValidation)
+	if err := validateDraftInput(source, diagnostics, inputs); err != nil {
+		return model.DraftPackage{}, err
 	}
-	if len(inputs) == 0 || len(inputs) > maxDraftProposals || !validDraftDiagnostics(diagnostics) {
-		return model.DraftPackage{}, fmt.Errorf("invalid proposals or diagnostics: %w", apperr.ErrValidation)
-	}
-	draft := model.DraftPackage{
-		DraftPackageSummary: model.DraftPackageSummary{AuthorID: userID, Source: source},
-		Diagnostics:         diagnostics,
-		Proposals:           make([]model.DraftProposal, len(inputs)),
-	}
+	draft := model.DraftPackage{DraftPackageSummary: model.DraftPackageSummary{AuthorID: userID, Source: source}, Diagnostics: diagnostics, Proposals: make([]model.DraftProposal, len(inputs))}
 	targets := make(map[string]bool)
 	for i, input := range inputs {
-		kind := "create"
-		switch {
-		case input.Create != nil && input.Update == nil && input.TransactionID == "" && input.ExpectedRevision == nil:
-		case input.Update != nil && input.Create == nil:
-			kind = "update"
-			id, err := uuid.Parse(input.TransactionID)
-			if err != nil || (input.ExpectedRevision != nil && *input.ExpectedRevision < 1) || targets[id.String()] {
-				return model.DraftPackage{}, fmt.Errorf("invalid or duplicate transaction target: %w", apperr.ErrValidation)
-			}
-			input.TransactionID = id.String()
-			targets[input.TransactionID] = true
-		default:
-			return model.DraftPackage{}, fmt.Errorf("each proposal must create or update one transaction: %w", apperr.ErrValidation)
+		p, err := normalizeDraftProposal(input, targets)
+		if err != nil {
+			return model.DraftPackage{}, fmt.Errorf("proposal %d: %w", i+1, err)
 		}
-		if !validDraftDiagnostics(input.Diagnostics) {
-			return model.DraftPackage{}, fmt.Errorf("invalid proposal diagnostics: %w", apperr.ErrValidation)
-		}
-		draft.Proposals[i] = model.DraftProposal{ID: uuid.NewString(), Status: model.DraftPending, Kind: kind, Change: input}
+		draft.Proposals[i] = p
 	}
+	return draft, nil
+}
 
-	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
-		for _, i := range draftPreparationOrder(draft.Proposals, nil) {
-			p := &draft.Proposals[i]
-			if err := w.prepare(ctx, userID, p); err != nil {
-				return model.DraftPackage{}, fmt.Errorf("proposal %d: %w", i+1, err)
-			}
+func (w draftWork) prepareNewDraft(ctx context.Context, userID string, draft model.DraftPackage) (model.DraftPackage, error) {
+	for _, i := range draftPreparationOrder(draft.Proposals, nil) {
+		if err := w.prepare(ctx, userID, &draft.Proposals[i]); err != nil {
+			return model.DraftPackage{}, fmt.Errorf("proposal %d: %w", i+1, err)
 		}
-		return w.repo.Create(ctx, draft)
-	})
+	}
+	stored, err := w.repo.Create(ctx, draft)
+	if err != nil {
+		return model.DraftPackage{}, err
+	}
+	return w.visible(ctx, stored)
 }
 
 func (s *TransactionDraftService) List(ctx context.Context, userID string, page int, view model.DraftListView) ([]model.DraftPackageSummary, error) {
@@ -176,7 +167,7 @@ func (s *TransactionDraftService) EditProposal(ctx context.Context, userID, id, 
 			return model.DraftPackage{}, apperr.ErrNotFound
 		}
 		p := &draft.Proposals[i]
-		if draft.ExpenseCostFilter != nil {
+		if draft.ExpenseCostFilter != nil || (draft.ScenarioCost != nil && p.ExpenseCost != nil) {
 			if p.Kind != "update" || edit.Create != nil || edit.Update != nil || edit.Diagnostics != nil {
 				return model.DraftPackage{}, fmt.Errorf("recalculate the expense cost to change this proposal: %w", apperr.ErrValidation)
 			}
@@ -284,11 +275,23 @@ func (w draftWork) writeDraftSelection(ctx context.Context, draft model.DraftPac
 			return err
 		}
 		p.AppliedTransactionID, p.Status, p.After = applied.ID, model.DraftApplied, &applied
+		if p.Change.Delete {
+			p.After = nil
+		}
 	}
-	return nil
+	return w.finalizeScenarioCosts(ctx, draft, order)
 }
 
 func (w draftWork) writeDraftProposal(ctx context.Context, draft model.DraftPackage, p model.DraftProposal) (model.Transaction, error) {
+	if draft.ScenarioCost != nil && p.ExpenseCost != nil {
+		return w.writeScenarioCost(ctx, p)
+	}
+	if p.Change.Delete {
+		if err := w.tx.Delete(ctx, draft.AuthorID, p.Change.TransactionID); err != nil {
+			return model.Transaction{}, err
+		}
+		return *p.Before, nil
+	}
 	if draft.ExpenseCostFilter != nil {
 		return w.transactions.UpdateExpenseBaseAmount(ctx, *p.After)
 	}
@@ -326,6 +329,9 @@ func (w draftWork) prepareSelection(ctx context.Context, draft *model.DraftPacka
 			conflict.Proposals = append(conflict.Proposals, DraftProposalConflict{ProposalID: p.ID, Reason: model.DraftNotPending})
 			continue
 		}
+		if draft.ScenarioCost != nil && p.ExpenseCost != nil {
+			continue
+		}
 		err := w.requireSnapshotAccess(ctx, draft.AuthorID, *p)
 		if err == nil {
 			err = w.prepare(ctx, draft.AuthorID, p)
@@ -341,6 +347,11 @@ func (w draftWork) prepareSelection(ctx context.Context, draft *model.DraftPacka
 	}
 	if len(conflict.Proposals) > 0 {
 		return nil, conflict
+	}
+	if draft.ScenarioCost != nil {
+		if err := w.validateScenarioCosts(ctx, draft, order); err != nil {
+			return nil, err
+		}
 	}
 	return order, nil
 }
@@ -408,6 +419,19 @@ func draftConflictReason(err error) model.DraftConflictReason {
 }
 
 func (w draftWork) visible(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
+	if draft.ScenarioCost != nil {
+		for _, opening := range draft.ScenarioCost.OpeningBalances {
+			err := w.requireAccount(ctx, draft.AuthorID, opening.AccountID)
+			if errors.Is(err, apperr.ErrForbidden) {
+				draft.ScenarioCost = nil
+				break
+			}
+			if err != nil {
+				return model.DraftPackage{}, err
+			}
+		}
+	}
+
 	if err := w.hideInaccessibleBankImport(ctx, &draft); err != nil {
 		return model.DraftPackage{}, err
 	}

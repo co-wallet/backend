@@ -62,3 +62,25 @@ func (w draftWork) requireBankImportAccount(ctx context.Context, userID, id stri
 	}
 	return nil
 }
+
+// Existing transfers remain visible and editable from either participating side,
+// even when the other side is a shared account or is closed to new transfers.
+func (w draftWork) requireSavedTransactionAccess(ctx context.Context, userID string, tx model.Transaction) error {
+	ids := []string{tx.AccountID}
+	if tx.Type == model.TransactionTypeTransfer && tx.ToAccountID != nil {
+		ids = append(ids, *tx.ToAccountID)
+	}
+	accessible := false
+	for _, id := range ids {
+		err := w.requireAccount(ctx, userID, id)
+		if err == nil {
+			accessible = true
+		} else if !errors.Is(err, apperr.ErrForbidden) {
+			return err
+		}
+	}
+	if !accessible {
+		return apperr.ErrForbidden
+	}
+	return nil
+}

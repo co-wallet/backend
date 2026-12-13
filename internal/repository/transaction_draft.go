@@ -32,16 +32,16 @@ func (r *TransactionDraftRepository) lockPreparation(ctx context.Context, key st
 
 func (r *TransactionDraftRepository) Create(ctx context.Context, draft model.DraftPackage) (model.DraftPackage, error) {
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals, expense_cost_filter, expense_cost_key, bank_import_state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO transaction_draft_packages (author_id, source, diagnostics, proposals, expense_cost_filter, expense_cost_key, bank_import_state, scenario_cost)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, version, created_at, updated_at`,
-		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals, draft.ExpenseCostFilter, draft.ExpenseCostKey, draft.BankImport,
+		draft.AuthorID, draft.Source, draft.Diagnostics, draft.Proposals, draft.ExpenseCostFilter, draft.ExpenseCostKey, draft.BankImport, draft.ScenarioCost,
 	).Scan(&draft.ID, &draft.Version, &draft.CreatedAt, &draft.UpdatedAt)
 	return draft, err
 }
 
 const selectDraftPackage = `SELECT id, author_id, source, version, created_at, updated_at, applied_at, rejected_at, diagnostics, proposals,
-		expense_cost_filter, expense_cost_key, bank_import_state
+		expense_cost_filter, expense_cost_key, bank_import_state, scenario_cost
 		FROM transaction_draft_packages`
 
 func (r *TransactionDraftRepository) Get(ctx context.Context, authorID, id string, forUpdate bool) (model.DraftPackage, error) {
@@ -57,7 +57,7 @@ func (r *TransactionDraftRepository) OpenTransactionEdit(ctx context.Context, au
 		WHERE author_id = $1 AND source = $2 AND applied_at IS NULL
 			AND proposals #>> '{0,Change,TransactionID}' = $3
 			AND proposals #> '{0,Change,ExpectedRevision}' = to_jsonb($4::bigint)
-			AND proposals #> '{0,Change,Update}' = $5::jsonb
+			AND jsonb_strip_nulls(proposals #> '{0,Change,Update}') = jsonb_strip_nulls($5::jsonb)
 		ORDER BY created_at DESC, id DESC LIMIT 1`,
 		authorID, model.TransactionEditDraftSource, change.TransactionID, change.ExpectedRevision, change.Update))
 }
@@ -66,7 +66,7 @@ func scanDraftPackage(row pgx.Row) (model.DraftPackage, error) {
 	var draft model.DraftPackage
 	err := row.Scan(&draft.ID, &draft.AuthorID, &draft.Source, &draft.Version,
 		&draft.CreatedAt, &draft.UpdatedAt, &draft.AppliedAt, &draft.RejectedAt, &draft.Diagnostics, &draft.Proposals,
-		&draft.ExpenseCostFilter, &draft.ExpenseCostKey, &draft.BankImport)
+		&draft.ExpenseCostFilter, &draft.ExpenseCostKey, &draft.BankImport, &draft.ScenarioCost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
@@ -77,7 +77,7 @@ func (r *TransactionDraftRepository) List(ctx context.Context, authorID string, 
 	rows, err := r.db.Query(ctx, `SELECT id, author_id, source, version, created_at, updated_at, applied_at, rejected_at
 		FROM transaction_draft_packages WHERE author_id = $1
 			AND CASE WHEN $4 = 'history' THEN applied_at IS NOT NULL OR rejected_at IS NOT NULL
-				ELSE bank_import_state IS NULL OR (applied_at IS NULL AND rejected_at IS NULL) END
+				ELSE (bank_import_state IS NULL AND source <> 'transaction_batch') OR (applied_at IS NULL AND rejected_at IS NULL) END
 		ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, authorID, limit, offset, view)
 	if err != nil {
 		return nil, err
@@ -88,13 +88,13 @@ func (r *TransactionDraftRepository) List(ctx context.Context, authorID string, 
 // Save is used only while holding the package row lock. Finalized packages are immutable.
 func (r *TransactionDraftRepository) Save(ctx context.Context, draft model.DraftPackage, status model.DraftPackageStatus) (model.DraftPackage, error) {
 	err := r.db.QueryRow(ctx, `
-		UPDATE transaction_draft_packages SET proposals = $3, version = version + 1, diagnostics = $5, bank_import_state = $6,
+		UPDATE transaction_draft_packages SET proposals = $3, version = version + 1, diagnostics = $5, bank_import_state = $6, scenario_cost = $7,
 			updated_at = clock_timestamp(),
 			applied_at = CASE WHEN $4 = 'applied' THEN statement_timestamp() END,
 			rejected_at = CASE WHEN $4 = 'rejected' THEN statement_timestamp() END
 		WHERE author_id = $1 AND id = $2 AND applied_at IS NULL AND rejected_at IS NULL
 		RETURNING version, updated_at, applied_at, rejected_at`,
-		draft.AuthorID, draft.ID, draft.Proposals, status, draft.Diagnostics, draft.BankImport,
+		draft.AuthorID, draft.ID, draft.Proposals, status, draft.Diagnostics, draft.BankImport, draft.ScenarioCost,
 	).Scan(&draft.Version, &draft.UpdatedAt, &draft.AppliedAt, &draft.RejectedAt)
 	return draft, err
 }

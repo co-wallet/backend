@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -190,14 +192,7 @@ func (s *TransactionService) GetByID(ctx context.Context, userID, id string) (mo
 	if err != nil {
 		return model.Transaction{}, err
 	}
-	if tx.Type == model.TransactionTypeTransfer {
-		member, err := s.accounts.IsMember(ctx, tx.AccountID, userID)
-		if err != nil {
-			return model.Transaction{}, err
-		}
-		tx.ReadOnly = !member
-	}
-	return transferView(tx), nil
+	return s.transactionForView(ctx, userID, tx)
 }
 
 func (s *TransactionService) List(ctx context.Context, userID string, f model.TransactionFilter) ([]model.Transaction, error) {
@@ -230,6 +225,7 @@ func (s *TransactionService) List(ctx context.Context, userID string, f model.Tr
 }
 
 func (s *TransactionService) Update(ctx context.Context, userID, id string, req model.UpdateTransactionReq) (model.Transaction, error) {
+	req = normalizeTransactionUpdate(req)
 	if s.withTx != nil {
 		var result model.Transaction
 		err := s.withTx(ctx, func(scoped *TransactionService) error {
@@ -264,6 +260,12 @@ func (s *TransactionService) prepareUpdate(ctx context.Context, userID string, e
 		return s.prepareRecipientUpdate(ctx, userID, existing, req)
 	}
 
+	typeChanged := req.Type != nil && *req.Type != existing.Type
+	existing, err = applyTransactionFields(existing, &req)
+	if err != nil {
+		return model.Transaction{}, err
+	}
+
 	accountChanged := req.AccountID != nil && *req.AccountID != existing.AccountID
 	destinationChanged := req.ToAccountID != nil && (existing.ToAccountID == nil || *req.ToAccountID != *existing.ToAccountID)
 	if req.ToAccountID != nil && existing.Type != model.TransactionTypeTransfer {
@@ -291,10 +293,18 @@ func (s *TransactionService) prepareUpdate(ctx context.Context, userID string, e
 		}
 		existing.AccountID, existing.Account = account.ID, account
 	}
+	if req.Currency != nil {
+		code := strings.ToUpper(strings.TrimSpace(*req.Currency))
+		if !validCurrencyCode(code) || code != existing.Account.Currency {
+			return model.Transaction{}, apperr.ErrValidation
+		}
+		existing.Currency = code
+	}
+
 	if destinationChanged {
 		existing.ToAccountID = req.ToAccountID
 	}
-	if existing.Type == model.TransactionTypeTransfer && (accountChanged || destinationChanged) {
+	if existing.Type == model.TransactionTypeTransfer && (accountChanged || destinationChanged || typeChanged) {
 		if existing.ToAccountID == nil || *existing.ToAccountID == existing.AccountID {
 			return model.Transaction{}, fmt.Errorf("accounts must differ: %w", apperr.ErrValidation)
 		}
@@ -401,6 +411,13 @@ func (s *TransactionService) prepareUpdate(ctx context.Context, userID string, e
 		}
 	}
 
+	if slices.Contains(req.ClearFields, "shares") {
+		existing.Shares, err = s.resolveShares(ctx, model.CreateTransactionReq{AccountID: existing.AccountID, Amount: existing.Amount}, existing.Account.OwnerID)
+		if err != nil {
+			return model.Transaction{}, err
+		}
+	}
+
 	return existing, nil
 }
 
@@ -430,12 +447,8 @@ func (s *TransactionService) Delete(ctx context.Context, userID, id string) erro
 	if err != nil {
 		return err
 	}
-	member, err := s.accounts.IsMember(ctx, tx.AccountID, userID)
-	if err != nil {
+	if err := s.checkTransactionAccess(ctx, tx, userID); err != nil {
 		return err
-	}
-	if !member {
-		return fmt.Errorf("only source members can delete: %w", apperr.ErrForbidden)
 	}
 	return s.repo.Delete(ctx, id)
 }

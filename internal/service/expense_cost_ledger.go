@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"time"
@@ -54,12 +55,18 @@ func newExpenseCostLedger(history model.ExpenseCostHistory, fees []model.Transfe
 			account: account, debt: new(big.Rat),
 			basis: expenseBasis(account.ID, account.Currency, account.InitialBalance, account.InitialBalanceDate),
 		}
+		if account.OpeningBaseRate != nil {
+			state.basis = expenseBasis(state.basis, "opening-rate", *account.OpeningBaseRate)
+		}
 		if account.InitialBalance < 0 {
 			state.debt = moneyRat(-account.InitialBalance)
 		} else if account.InitialBalance > 0 {
 			lot := unknownExpenseLot(moneyRat(account.InitialBalance), model.ExpenseCostOpeningBalance)
 			if account.Currency == l.baseCurrency {
 				lot = nativeExpenseLot(lot.native)
+			} else if account.OpeningBaseRate != nil {
+				ratio := big.NewRat(int64(math.Round(*account.OpeningBaseRate*1e6)), 1e6)
+				lot = expenseLot{native: lot.native, basePerNative: ratio}
 			}
 			state.credit(lot)
 		}

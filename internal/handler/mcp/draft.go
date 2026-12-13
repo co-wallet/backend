@@ -44,6 +44,7 @@ type draftList struct {
 }
 
 type draftDetails struct {
+	ScenarioCost *draftview.ScenarioCost `json:"scenarioCost,omitempty"`
 	draftSummary
 	Diagnostics   any                      `json:"diagnostics,omitempty"`
 	Proposals     []draftProposal          `json:"proposals"`
@@ -51,6 +52,7 @@ type draftDetails struct {
 }
 
 type draftProposal struct {
+	CostRecalculation    bool                      `json:"costRecalculation,omitempty"`
 	ID                   string                    `json:"id"`
 	Kind                 string                    `json:"kind"`
 	Status               model.DraftProposalStatus `json:"status"`
@@ -133,12 +135,12 @@ func (links draftLinks) summarize(draft model.DraftPackageSummary) draftSummary 
 
 func (links draftLinks) describe(draft model.DraftPackage, userID string) draftDetails {
 	out := draftDetails{
-		draftSummary: links.summarize(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft),
+		ScenarioCost: draftview.Scenario(draft), draftSummary: links.summarize(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft),
 		Proposals: make([]draftProposal, len(draft.Proposals)), AppliedTotals: draftview.AppliedTotals(draft.AppliedTotals),
 	}
 	for i, proposal := range draft.Proposals {
 		out.Proposals[i] = draftProposal{
-			ID: proposal.ID, Kind: proposal.Kind, Status: proposal.Status, Conflict: proposal.Conflict,
+			CostRecalculation: proposal.ExpenseCost != nil, ID: proposal.ID, Kind: proposal.Kind, Status: proposal.Status, Conflict: proposal.Conflict,
 			Diagnostics: draftview.ProposalDiagnostics(proposal), Before: draftSnapshot(proposal.Before, userID),
 			After: draftSnapshot(proposal.After, userID), AppliedTransactionID: proposal.AppliedTransactionID,
 		}

@@ -41,7 +41,7 @@ func (s *ExpenseCostService) Calculate(ctx context.Context, userID string, filte
 	if err != nil {
 		return model.ExpenseCostReport{}, err
 	}
-	history, ledger, err := s.readCostHistory(ctx, userID, scope, filter.Fees)
+	history, ledger, err := s.readCostHistory(ctx, userID, scope, filter.Fees, filter.OpeningRates)
 	if err != nil {
 		return model.ExpenseCostReport{}, err
 	}
@@ -116,7 +116,7 @@ func (s *ExpenseCostService) Preview(ctx context.Context, userID string, input m
 		return model.ExpenseCost{}, fmt.Errorf("expense preview requires a calendar date and a positive amount with up to four decimal places: %w", apperr.ErrValidation)
 	}
 	scope := model.ExpenseCostScope{PreviewAccountID: &ids[0], PreviewDate: &date}
-	history, ledger, err := s.readCostHistory(ctx, userID, scope, input.Fees)
+	history, ledger, err := s.readCostHistory(ctx, userID, scope, input.Fees, nil)
 	if err != nil {
 		return model.ExpenseCost{}, err
 	}
@@ -141,7 +141,15 @@ func validExpensePreviewAmount(amount float64) bool {
 	return positiveTransferAmount(amount) && amount <= 99999999999.9999 && moneyFloat(moneyRat(amount)) == amount
 }
 
-func (s *ExpenseCostService) readCostHistory(ctx context.Context, userID string, scope model.ExpenseCostScope, inputFees []model.TransferRateSelection) (model.ExpenseCostHistory, *expenseCostLedger, error) {
+func (s *ExpenseCostService) readCostHistory(ctx context.Context, userID string, scope model.ExpenseCostScope, inputFees []model.TransferRateSelection, inputOpening []model.OpeningBalanceRate) (model.ExpenseCostHistory, *expenseCostLedger, error) {
+	opening, err := normalizeOpeningRates(inputOpening)
+	if err != nil {
+		return model.ExpenseCostHistory{}, nil, err
+	}
+	for _, rate := range opening {
+		scope.OpeningAccountIDs = append(scope.OpeningAccountIDs, rate.AccountID)
+	}
+
 	var fees []model.TransferRateSelection
 	if len(inputFees) > 0 {
 		var err error
@@ -159,6 +167,9 @@ func (s *ExpenseCostService) readCostHistory(ctx context.Context, userID string,
 	}
 	if history.VisibleAccountCount != len(scope.AccountIDs) {
 		return model.ExpenseCostHistory{}, nil, fmt.Errorf("expense account unavailable: %w", apperr.ErrNotFound)
+	}
+	if err := applyOpeningRates(&history, opening); err != nil {
+		return model.ExpenseCostHistory{}, nil, err
 	}
 	sort.Slice(history.Events, func(i, j int) bool {
 		return expenseEventBefore(history.Events[i], history.Events[j])

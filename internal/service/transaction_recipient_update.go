@@ -22,6 +22,9 @@ func (s *TransactionService) prepareRecipientUpdate(ctx context.Context, userID 
 		return model.Transaction{}, err
 	}
 
+	if err := applyRecipientClears(&tx, &req); err != nil {
+		return model.Transaction{}, err
+	}
 	if err := applyRecipientFields(&tx, req); err != nil {
 		return model.Transaction{}, err
 	}
@@ -39,7 +42,7 @@ func validateRecipientEdit(tx model.Transaction, req model.UpdateTransactionReq)
 	if req.AccountID != nil && *req.AccountID != tx.AccountID {
 		return fmt.Errorf("source members must change the source account: %w", apperr.ErrForbidden)
 	}
-	for _, specified := range []bool{req.Shares != nil, req.Tags != nil, req.CategoryID != nil, req.ExchangeRate != nil, req.DefaultCurrency != nil, req.DefaultCurrencyAmount != nil} {
+	for _, specified := range []bool{req.Shares != nil, req.Tags != nil, req.CategoryID != nil, req.ExchangeRate != nil, req.DefaultCurrency != nil, req.DefaultCurrencyAmount != nil, req.Type != nil, req.Currency != nil} {
 		if specified {
 			return fmt.Errorf("source metadata is private: %w", apperr.ErrForbidden)
 		}

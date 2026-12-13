@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/google/uuid"
 
@@ -12,8 +13,8 @@ import (
 )
 
 func (s *TransactionDraftService) PrepareTransactionEdit(ctx context.Context, userID, id string, edit model.TransactionEdit) (model.DraftPackage, error) {
-	if edit.Description == nil && edit.CategoryID == nil && edit.Amount == nil {
-		return model.DraftPackage{}, fmt.Errorf("provide at least one of description, categoryId or amount: %w", apperr.ErrValidation)
+	if reflect.ValueOf(edit).IsZero() {
+		return model.DraftPackage{}, fmt.Errorf("provide at least one transaction field: %w", apperr.ErrValidation)
 	}
 	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
 		return w.prepareTransactionEdit(ctx, userID, id, edit)
@@ -23,9 +24,7 @@ func (s *TransactionDraftService) PrepareTransactionEdit(ctx context.Context, us
 func (w draftWork) prepareTransactionEdit(ctx context.Context, userID, id string, edit model.TransactionEdit) (model.DraftPackage, error) {
 	proposal := model.DraftProposal{
 		ID: uuid.NewString(), Status: model.DraftPending, Kind: "update",
-		Change: model.DraftProposalInput{TransactionID: id, Update: &model.UpdateTransactionReq{
-			Description: edit.Description, CategoryID: edit.CategoryID, Amount: edit.Amount,
-		}},
+		Change: model.DraftProposalInput{TransactionID: id, Update: &edit},
 	}
 	// Preparation locks the transaction through commit, serializing retries against the same revision.
 	if err := w.prepare(ctx, userID, &proposal); err != nil {

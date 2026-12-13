@@ -54,7 +54,7 @@ func lockExpenseCostHistory(ctx context.Context, conn db.DBTX, mode expenseCostL
 func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, userID string, scope model.ExpenseCostScope) (model.ExpenseCostHistory, error) {
 	const query = `
 		WITH RECURSIVE visible AS MATERIALIZED (
-		    SELECT a.id, a.currency, a.initial_balance, a.initial_balance_date
+		    SELECT a.id, a.name, a.currency, a.initial_balance, a.initial_balance_date
 		    FROM accounts a
 		    WHERE a.deleted_at IS NULL AND (a.owner_id = $1 OR EXISTS (
 		        SELECT 1 FROM account_members m WHERE m.account_id = a.id AND m.user_id = $1
@@ -72,7 +72,7 @@ func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, user
 		), cutoff AS (
 		    SELECT GREATEST(max(date), $7::date) AS day FROM selected
 		), relevant(id) AS (
-		    (SELECT account_id FROM selected UNION SELECT id FROM visible WHERE id = $6::uuid)
+		    (SELECT account_id FROM selected UNION SELECT id FROM visible WHERE id = $6::uuid OR $9::boolean OR id = ANY($10::uuid[]))
 		    UNION
 		    SELECT src.id FROM relevant dst
 		    JOIN transactions t ON t.to_account_id = dst.id AND t.type = 'transfer'
@@ -85,7 +85,7 @@ func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, user
 		          AND (t.id = ANY($8::uuid[]) OR t.description ~* '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 		    )) AS day FROM cutoff
 		), accounts_for_cost AS (
-		    SELECT a.id AS "ID", a.currency AS "Currency", a.initial_balance AS "InitialBalance",
+		    SELECT a.id AS "ID", a.name AS "Name", a.currency AS "Currency", a.initial_balance AS "InitialBalance",
 		           a.initial_balance_date::timestamp AT TIME ZONE 'UTC' AS "InitialBalanceDate"
 		    FROM visible a JOIN relevant r USING (id)
 		), movement_ids AS (
@@ -106,7 +106,7 @@ func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, user
 		           COALESCE(dst.currency, '') AS "ToCurrency",
 		           CASE WHEN dst.id IS NOT NULL THEN COALESCE(t.to_amount,
 		                CASE WHEN t.currency = dst.currency THEN t.amount END) END AS "ToAmount",
-		           s.share_amount AS "ShareAmount", s.id IS NOT NULL AS "Selected",
+		           (SELECT amount FROM transaction_shares WHERE transaction_id=t.id AND user_id=$1) AS "ShareAmount", s.id IS NOT NULL AS "Selected",
 		           CASE WHEN t.type = 'expense' THEN COALESCE(t.description, '') ELSE '' END AS "Description",
 		           COALESCE(c.name, '') AS "Category"
 		    FROM transactions t JOIN movement_ids m USING (id)
@@ -122,7 +122,7 @@ func (r *TransactionRepository) ReadExpenseCostHistory(ctx context.Context, user
 		FROM users u WHERE u.id = $1 AND u.is_active`
 	var history model.ExpenseCostHistory
 	err := r.db.QueryRow(ctx, query, userID, scope.ExpenseIDs, scope.AccountIDs, scope.DateFrom, scope.DateTo,
-		scope.PreviewAccountID, scope.PreviewDate, scope.FeeExpenseIDs,
+		scope.PreviewAccountID, scope.PreviewDate, scope.FeeExpenseIDs, scope.AllVisible, scope.OpeningAccountIDs,
 	).Scan(&history.BaseCurrency, &history.VisibleAccountCount, &history.Accounts, &history.Events)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.ExpenseCostHistory{}, fmt.Errorf("expense cost user: %w", apperr.ErrNotFound)

@@ -31,6 +31,7 @@ type historyTag struct {
 }
 
 type historyTransaction struct {
+	Revision               int64                 `json:"revision" jsonschema:"Saved transaction revision for expectedRevision; zero for a planned creation."`
 	ID                     string                `json:"id"`
 	Type                   model.TransactionType `json:"type"`
 	Date                   time.Time             `json:"date"`
@@ -51,7 +52,7 @@ type historyTransaction struct {
 	UserShareAmount        *float64              `json:"userShareAmount,omitempty" jsonschema:"The connected user's saved share in the source currency, when available."`
 	DefaultCurrency        *string               `json:"defaultCurrency,omitempty"`
 	DefaultCurrencyAmount  *float64              `json:"defaultCurrencyAmount,omitempty" jsonschema:"The stored total for the transaction in defaultCurrency, when available."`
-	ReadOnly               bool                  `json:"readOnly" jsonschema:"True when the connection user can see the destination side only."`
+	ReadOnly               bool                  `json:"readOnly" jsonschema:"True when source-only metadata is hidden. Both sides may edit common transfer fields and propose deletion."`
 }
 
 func registerTransactionTools(server *mcp.Server, transactions transactionReader) {
@@ -91,7 +92,7 @@ func registerTransactionTools(server *mcp.Server, transactions transactionReader
 
 func toHistoryTransaction(tx model.Transaction, userID string) historyTransaction {
 	out := historyTransaction{
-		ID: tx.ID, Type: tx.Type, Date: tx.Date, Description: tx.Description, ReadOnly: tx.ReadOnly,
+		Revision: tx.Revision, ID: tx.ID, Type: tx.Type, Date: tx.Date, Description: tx.Description, ReadOnly: tx.ReadOnly,
 		AccountID: tx.AccountID, AccountName: tx.Account.Name, AccountOwnerUsername: tx.Account.OwnerUsername,
 		CategoryID: tx.CategoryID, CategoryName: tx.CategoryName,
 		DefaultCurrency: tx.DefaultCurrency, DefaultCurrencyAmount: tx.DefaultCurrencyAmount,
