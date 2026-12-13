@@ -285,8 +285,8 @@ func TestMCPFinancialBankImportChecksVersionAfterConcurrentEdit(t *testing.T) {
 func TestMCPFinancialBankImportBatchLimits(t *testing.T) {
 	f := newDraftTestFixture(t)
 	session := connectFinancialMCP(t, f, f.otherID)
-	rows := make([]map[string]any, 101)
-	controls := make([]map[string]any, 101)
+	rows := make([]map[string]any, 251)
+	controls := make([]map[string]any, 251)
 	for i := range rows {
 		rows[i] = map[string]any{}
 		code := fmt.Sprintf("%c%cX", 'A'+i/26, 'A'+i%26)
@@ -299,10 +299,10 @@ func TestMCPFinancialBankImportBatchLimits(t *testing.T) {
 		rejectFinancialMCP(t, session, bankImportTool, input, "batch size")
 	}
 	atLimit := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, map[string]any{
-		"rows": rows[:100], "controls": controls[:100],
+		"rows": rows[:250], "controls": controls[:250],
 	})
 	require.Zero(t, atLimit.NewRows)
-	require.Equal(t, 100, atLimit.DisputedRows)
+	require.Equal(t, 250, atLimit.DisputedRows)
 }
 
 func TestMCPFinancialExpenseCost(t *testing.T) {
