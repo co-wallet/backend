@@ -223,7 +223,7 @@ func (s *TransactionDraftService) RejectBankImport(ctx context.Context, userID, 
 		return model.DraftPackage{}, fmt.Errorf("version is required: %w", apperr.ErrValidation)
 	}
 	return s.withTx(ctx, func(w draftWork) (model.DraftPackage, error) {
-		draft, err := w.editableBankImport(ctx, userID, packageID.String(), version)
+		draft, err := w.rejectableDraft(ctx, userID, packageID.String(), version)
 		if err != nil {
 			return model.DraftPackage{}, err
 		}

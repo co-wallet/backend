@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -36,4 +37,15 @@ func transferView(tx model.Transaction) model.Transaction {
 	tx.DefaultCurrencyAmount = nil
 	tx.ExchangeRate = nil
 	return tx
+}
+
+func (s *TransactionService) transactionForView(ctx context.Context, userID string, tx model.Transaction) (model.Transaction, error) {
+	if tx.Type == model.TransactionTypeTransfer {
+		member, err := s.accounts.IsMember(ctx, tx.AccountID, userID)
+		if err != nil {
+			return model.Transaction{}, err
+		}
+		tx.ReadOnly = !member
+	}
+	return transferView(tx), nil
 }

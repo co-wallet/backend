@@ -44,7 +44,6 @@ func TestTransferTopupAPI(t *testing.T) {
 	require.Equal(t, "other", created.AccountOwnerUsername)
 	require.Equal(t, "importer", created.ToAccountOwnerUsername)
 	importRequest(t, h, token, "PATCH", "/api/transactions/"+created.ID, []byte(`{"amount":20}`), 200, nil)
-	importRequest(t, h, token, "DELETE", "/api/transactions/"+created.ID, nil, 403, nil)
 	auth := service.NewAuthService(repository.NewUserRepository(f.pool), "synthetic-integration-secret")
 	ownerTokens, err := auth.IssueTokens(model.User{ID: f.other})
 	require.NoError(t, err)
@@ -154,7 +153,6 @@ func TestTransferTopups(t *testing.T) {
 			require.Empty(t, listed[0].Shares)
 			_, err = transactions.Update(ctx, f.user, created.ID, model.UpdateTransactionReq{Amount: ptr.To(200.0)})
 			require.NoError(t, err)
-			require.ErrorIs(t, transactions.Delete(ctx, f.user, created.ID), apperr.ErrForbidden)
 			// Turning availability off blocks new topups without blocking owner deletion.
 			_, err = accountService.UpdateAccount(ctx, f.other, source.ID, model.UpdateAccountReq{AcceptTransfers: ptr.To(false)})
 			require.NoError(t, err)

@@ -84,17 +84,21 @@ func (r createTransactionReq) modelShares() []model.ShareReq {
 }
 
 type updateTransactionReq struct {
-	AccountID             *string    `json:"accountId"`
-	ToAccountID           *string    `json:"toAccountId"`
-	Amount                *float64   `json:"amount"`
-	ToAmount              *float64   `json:"toAmount"`
-	DefaultCurrency       *string    `json:"defaultCurrency"`
-	DefaultCurrencyAmount *float64   `json:"defaultCurrencyAmount"`
-	CategoryID            *string    `json:"categoryId"`
-	Description           *string    `json:"description"`
-	Date                  *time.Time `json:"date"`
-	Shares                []shareReq `json:"shares"`
-	Tags                  []string   `json:"tags"`
+	Type                  *model.TransactionType `json:"type"`
+	Currency              *string                `json:"currency"`
+	ExchangeRate          *float64               `json:"exchangeRate"`
+	ClearFields           []string               `json:"clearFields"`
+	AccountID             *string                `json:"accountId"`
+	ToAccountID           *string                `json:"toAccountId"`
+	Amount                *float64               `json:"amount"`
+	ToAmount              *float64               `json:"toAmount"`
+	DefaultCurrency       *string                `json:"defaultCurrency"`
+	DefaultCurrencyAmount *float64               `json:"defaultCurrencyAmount"`
+	CategoryID            *string                `json:"categoryId"`
+	Description           *string                `json:"description"`
+	Date                  *time.Time             `json:"date"`
+	Shares                []shareReq             `json:"shares"`
+	Tags                  []string               `json:"tags"`
 }
 
 func (r *updateTransactionReq) validate() error {
@@ -112,6 +116,7 @@ func (r *updateTransactionReq) validate() error {
 
 func (r *updateTransactionReq) toModelReq() model.UpdateTransactionReq {
 	req := model.UpdateTransactionReq{
+		Type: r.Type, Currency: r.Currency, ExchangeRate: r.ExchangeRate, ClearFields: r.ClearFields,
 		AccountID:             r.AccountID,
 		ToAccountID:           r.ToAccountID,
 		Amount:                r.Amount,

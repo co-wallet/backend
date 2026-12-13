@@ -154,7 +154,7 @@ func TestMCPTransactionEditRejectsInvalidAndUnavailable(t *testing.T) {
 		{map[string]any{"transactionId": shared.ID, "categoryId": uuid.NewString()}, "category is unavailable"},
 		{map[string]any{"transactionId": shared.ID, "categoryId": income}, "category type mismatch"},
 		{map[string]any{"transactionId": shared.ID, "description": "invalid\x00text"}, "description"},
-		{map[string]any{"transactionId": shared.ID, "description": "invalid", "accountId": f.personal}, "accountId"},
+		{map[string]any{"transactionId": shared.ID, "description": "invalid", "accountId": f.personal}, "unavailable"},
 		{map[string]any{"transactionId": private.ID, "description": "private"}, "unavailable"},
 		{map[string]any{"transactionId": uuid.NewString(), "description": "missing"}, "unavailable"},
 	} {

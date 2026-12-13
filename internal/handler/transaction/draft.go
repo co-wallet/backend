@@ -21,6 +21,7 @@ import (
 type draftService interface {
 	Create(context.Context, string, string, json.RawMessage, []model.DraftProposalInput) (model.DraftPackage, error)
 	PrepareExpenseCost(context.Context, string, model.ExpenseCostFilter) (model.DraftPackage, error)
+	RefreshExpenseCostSelection(context.Context, string, string, int64, []string) (model.DraftPackage, error)
 	RefreshExpenseCost(context.Context, string, string, int64) (model.DraftPackage, error)
 	EditBankImportRow(context.Context, string, string, model.BankImportRowEdit) (model.DraftPackage, error)
 	SavedBankImportMatches(context.Context, string, string, int) ([]model.SavedBankImportMatch, error)
@@ -48,7 +49,7 @@ func (h *DraftHandler) Routes(r chi.Router) {
 	r.Patch("/{packageID}/proposals/{proposalID}", h.edit)
 	r.Patch("/{packageID}/bank-rows/{position}", h.editBankRow)
 	r.Get("/{packageID}/bank-rows/{position}/saved-matches", h.savedBankMatches)
-	r.Post("/{packageID}/refresh-expense-cost", versionedDraftAction(h.drafts.RefreshExpenseCost))
+	r.Post("/{packageID}/refresh-expense-cost", h.refreshExpenseCostSelection)
 	r.Post("/{packageID}/confirm", h.confirm)
 	r.Post("/{packageID}/reject", versionedDraftAction(h.drafts.RejectBankImport))
 	r.Post("/{packageID}/balance-preview", h.balancePreview)
@@ -68,6 +69,7 @@ type draftUpdateRequest struct {
 }
 
 type draftChangeRequest struct {
+	Delete      bool                  `json:"delete"`
 	Create      *createTransactionReq `json:"create"`
 	Update      *draftUpdateRequest   `json:"update"`
 	Diagnostics json.RawMessage       `json:"diagnostics"`
@@ -91,6 +93,7 @@ type createDraftRequest struct {
 	Diagnostics json.RawMessage `json:"diagnostics"`
 	Proposals   []struct {
 		draftChangeRequest
+		Excluded         bool   `json:"excluded"`
 		TransactionID    string `json:"transactionId"`
 		ExpectedRevision *int64 `json:"expectedRevision"`
 	} `json:"proposals"`
@@ -126,7 +129,7 @@ func (h *DraftHandler) create(w http.ResponseWriter, r *http.Request) {
 	for i, row := range req.Proposals {
 		create, update := row.change()
 		proposals[i] = model.DraftProposalInput{
-			TransactionID: row.TransactionID, ExpectedRevision: row.ExpectedRevision, Create: create, Update: update, Diagnostics: row.Diagnostics,
+			Excluded: row.Excluded, TransactionID: row.TransactionID, ExpectedRevision: row.ExpectedRevision, Create: create, Update: update, Delete: row.Delete, Diagnostics: row.Diagnostics,
 		}
 	}
 	result, err := h.drafts.Create(r.Context(), middleware.UserIDFromCtx(r.Context()), req.Source, req.Diagnostics, proposals)
@@ -236,6 +239,7 @@ type draftSummaryResponse struct {
 }
 
 type draftProposalResponse struct {
+	CostRecalculation    bool                      `json:"costRecalculation,omitempty"`
 	ID                   string                    `json:"id"`
 	Kind                 string                    `json:"kind"`
 	Status               model.DraftProposalStatus `json:"status"`
@@ -257,6 +261,7 @@ type draftResponse struct {
 	BankRowsEditable bool                     `json:"bankRowsEditable,omitempty"`
 	Diagnostics      any                      `json:"diagnostics,omitempty"`
 	Proposals        []draftProposalResponse  `json:"proposals"`
+	ScenarioCost     *draftview.ScenarioCost  `json:"scenarioCost,omitempty"`
 	AppliedTotals    []draftview.AppliedTotal `json:"appliedTotals,omitempty"`
 }
 
@@ -285,7 +290,7 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 	proposals := make([]draftProposalResponse, len(draft.Proposals))
 	for i, p := range draft.Proposals {
 		proposals[i] = draftProposalResponse{
-			ID: p.ID, Kind: p.Kind, Status: p.Status, Conflict: p.Conflict, ExpectedRevision: p.Change.ExpectedRevision,
+			CostRecalculation: p.ExpenseCost != nil, ID: p.ID, Kind: p.Kind, Status: p.Status, Conflict: p.Conflict, ExpectedRevision: p.Change.ExpectedRevision,
 			Diagnostics: draftview.ProposalDiagnostics(p), Before: draftSnapshot(p.Before), After: draftSnapshot(p.After),
 			AppliedTransactionID: p.AppliedTransactionID,
 		}
@@ -293,7 +298,7 @@ func writeDraft(w http.ResponseWriter, draft model.DraftPackage, status int, err
 	httputil.JSONResponse(w, draftResponse{
 		draftSummaryResponse: toDraftSummary(draft.DraftPackageSummary), Diagnostics: draftview.PackageDiagnostics(draft), Proposals: proposals,
 		BankRowsEditable: draft.Status() == model.DraftPackageOpen && draft.BankImport != nil && draft.BankImport.Submission != nil && len(draft.Diagnostics) > 0,
-		AppliedTotals:    draftview.AppliedTotals(draft.AppliedTotals),
+		AppliedTotals:    draftview.AppliedTotals(draft.AppliedTotals), ScenarioCost: draftview.Scenario(draft),
 	}, status)
 }
 

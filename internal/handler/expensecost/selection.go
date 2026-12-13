@@ -28,8 +28,9 @@ func (p Period) Dates() (time.Time, time.Time, error) {
 }
 
 type Selection struct {
+	OpeningRates []OpeningRate `json:"openingRates,omitempty" jsonschema:"Explicit opening-balance rates in units of base currency per one unit of account currency."`
 	Period
-	ExpenseIDs []string       `json:"expenseIds,omitempty" jsonschema:"Use these saved expense IDs in place of a period and accounts."`
+	ExpenseIDs []string       `json:"expenseIds,omitempty" jsonschema:"Use expense UUIDs in place of a period and accounts. Mixed scenarios also accept planned creations' after.id values; selected deletions are excluded from pricing."`
 	Fees       []FeeSelection `json:"fees,omitempty" jsonschema:"Optional clarifications for separate fees. FIFO finds transfers automatically."`
 }
 
@@ -46,8 +47,20 @@ func (s Selection) Filter() (model.ExpenseCostFilter, error) {
 	filter := model.ExpenseCostFilter{
 		ExpenseIDs: s.ExpenseIDs, AccountIDs: s.AccountIDs, DateFrom: from, DateTo: to, TimeZone: s.TimeZone,
 	}
+	if s.OpeningRates != nil {
+		filter.OpeningRates = []model.OpeningBalanceRate{}
+	}
+	for _, rate := range s.OpeningRates {
+		filter.OpeningRates = append(filter.OpeningRates, model.OpeningBalanceRate{AccountID: rate.AccountID, BaseCurrency: rate.BaseCurrency, Rate: rate.Rate})
+	}
 	for _, item := range s.Fees {
 		filter.Fees = append(filter.Fees, model.TransferRateSelection{TransferID: item.TransferID, FeeExpenseIDs: item.FeeExpenseIDs})
 	}
 	return filter, nil
+}
+
+type OpeningRate struct {
+	AccountID    string  `json:"accountId"`
+	BaseCurrency string  `json:"baseCurrency" jsonschema:"Currency in which the opening funds were acquired, matching the report base currency."`
+	Rate         float64 `json:"rate" jsonschema:"Positive base-currency units per account-currency unit, e.g. 100 for 1 EUR = 100 RUB."`
 }

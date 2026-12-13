@@ -17,6 +17,9 @@ import (
 
 func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftProposal) error {
 	input := p.Change
+	if input.Delete {
+		return w.prepareDeleteProposal(ctx, userID, p)
+	}
 	var prepared model.Transaction
 	var tags []string
 	var categoryID *string
@@ -25,6 +28,10 @@ func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftPro
 	if input.Create != nil {
 		req := *input.Create
 		req.Currency = strings.ToUpper(req.Currency)
+		if err := w.fillDraftBaseCurrency(ctx, userID, nil, &req.DefaultCurrency, req.DefaultCurrencyAmount); err != nil {
+			return err
+		}
+		p.Change.Create = &req
 		if err := w.requireAccounts(ctx, userID, req.AccountID, req.ToAccountID); err != nil {
 			return err
 		}
@@ -40,15 +47,33 @@ func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftPro
 			return err
 		}
 		prepared.Account = account
+		prepared.ID = ""
+		if p.After != nil {
+			prepared.CreatedAt = p.After.CreatedAt
+			prepared.ID = p.After.ID
+		}
+		if prepared.ID == "" {
+			prepared.ID = uuid.NewString()
+		}
+		if prepared.CreatedAt.IsZero() {
+			prepared.CreatedAt, err = w.repo.TransactionTimestamp(ctx)
+			if err != nil {
+				return err
+			}
+		}
 		tags, categoryID, shares = req.Tags, req.CategoryID, req.Shares
 		recalculateShares = true
 	} else {
-		req := *input.Update
+		req := normalizeTransactionUpdate(*input.Update)
+		p.Change.Update = &req
 		before, err := w.tx.getForUpdate(ctx, input.TransactionID)
 		if err != nil {
 			return err
 		}
-		if err = w.requireAccounts(ctx, userID, before.AccountID, before.ToAccountID); err != nil {
+		if err := w.fillDraftBaseCurrency(ctx, userID, before.DefaultCurrency, &req.DefaultCurrency, req.DefaultCurrencyAmount); err != nil {
+			return err
+		}
+		if err = w.requireSavedTransactionAccess(ctx, userID, before); err != nil {
 			return err
 		}
 		if input.ExpectedRevision != nil && *input.ExpectedRevision != before.Revision {
@@ -99,10 +124,14 @@ func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftPro
 func (w draftWork) requireSnapshotAccess(ctx context.Context, userID string, p model.DraftProposal) error {
 	for _, snapshot := range []*model.Transaction{p.Before, p.After} {
 		if snapshot != nil {
-			if err := w.requireAccounts(ctx, userID, snapshot.AccountID, snapshot.ToAccountID); err != nil {
+			if err := w.requireSavedTransactionAccess(ctx, userID, *snapshot); err != nil {
 				return err
 			}
-			*snapshot = transferView(*snapshot)
+			visible, err := w.tx.transactionForView(ctx, userID, *snapshot)
+			if err != nil {
+				return err
+			}
+			*snapshot = visible
 		}
 	}
 	return nil
@@ -123,8 +152,13 @@ func (w draftWork) validateMetadata(ctx context.Context, tx *model.Transaction, 
 		(tx.ExchangeRate != nil && (create || input.Update.ExchangeRate != nil) && !draftAmountFits(*tx.ExchangeRate, 6)) {
 		return fmt.Errorf("amount or rate outside supported precision: %w", apperr.ErrValidation)
 	}
-	if tx.DefaultCurrency != nil && (create || input.Update.DefaultCurrency != nil) && !validCurrencyCode(*tx.DefaultCurrency) {
-		return fmt.Errorf("invalid default currency: %w", apperr.ErrValidation)
+	if tx.DefaultCurrency != nil && (create || input.Update.DefaultCurrency != nil) {
+		if !validCurrencyCode(*tx.DefaultCurrency) {
+			return fmt.Errorf("invalid default currency: %w", apperr.ErrValidation)
+		}
+		if err := w.repo.RequireCurrency(ctx, *tx.DefaultCurrency); err != nil {
+			return err
+		}
 	}
 	if tx.Date.IsZero() || (tx.Description != nil && strings.ContainsRune(*tx.Description, 0)) {
 		return fmt.Errorf("invalid date or description: %w", apperr.ErrValidation)

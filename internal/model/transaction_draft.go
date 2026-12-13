@@ -30,16 +30,14 @@ const (
 const ExpenseCostDraftSource = "expense_cost_recalculation"
 const TransactionEditDraftSource = "transaction_edit"
 
-type TransactionEdit struct {
-	Description *string
-	CategoryID  *string
-	Amount      *float64
-}
+type TransactionEdit = UpdateTransactionReq
 
 type DraftProposalInput struct {
+	Excluded         bool
 	TransactionID    string
 	ExpectedRevision *int64
 	Create           *CreateTransactionReq
+	Delete           bool
 	Update           *UpdateTransactionReq
 	Diagnostics      json.RawMessage
 }
@@ -110,6 +108,7 @@ type DraftPackage struct {
 	ExpenseCostKey    *string
 	ExpenseCost       *DraftExpenseCostSummary
 	BankImport        *DraftBankImportState
+	ScenarioCost      *DraftScenarioCost
 }
 
 type DraftAppliedTotal struct {
@@ -167,4 +166,22 @@ type DraftBalanceProjection struct {
 	Current     string
 	Change      string
 	Projected   string
+}
+
+type DraftScenarioCost struct {
+	PreparedVersion  int64
+	RequestKey       string
+	Filter           ExpenseCostFilter
+	InputProposalIDs []string
+	OpeningBalances  []OpeningBalanceAssumption
+}
+
+type OpeningBalanceAssumption struct {
+	AccountID    string
+	AccountName  string
+	Currency     string
+	Amount       float64
+	Date         time.Time
+	BaseCurrency string
+	Rate         float64
 }

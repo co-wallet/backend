@@ -85,8 +85,13 @@ func normalizeDraftCostFilter(input model.ExpenseCostFilter) (model.ExpenseCostF
 	}
 	slices.Sort(expenses)
 	slices.Sort(accounts)
+	opening, err := normalizeOpeningRates(input.OpeningRates)
+	if err != nil {
+		return model.ExpenseCostFilter{}, err
+	}
 	filter := model.ExpenseCostFilter{
-		ExpenseIDs: expenses, AccountIDs: accounts, DateFrom: calendarDate(input.DateFrom), DateTo: calendarDate(input.DateTo),
+		OpeningRates: opening,
+		ExpenseIDs:   expenses, AccountIDs: accounts, DateFrom: calendarDate(input.DateFrom), DateTo: calendarDate(input.DateTo),
 		TimeZone: strings.TrimSpace(input.TimeZone),
 	}
 	if len(expenses) == 0 && (filter.DateFrom.IsZero() || filter.DateTo.IsZero()) {

@@ -92,15 +92,22 @@ func correctedBankImportRow(original, correction model.BankImportRow) model.Bank
 }
 
 func (s *TransactionDraftService) RefreshExpenseCost(ctx context.Context, userID, id string, version int64) (model.DraftPackage, error) {
+	return s.RefreshExpenseCostSelection(ctx, userID, id, version, nil)
+}
+
+func (s *TransactionDraftService) RefreshExpenseCostSelection(ctx context.Context, userID, id string, version int64, ids []string) (model.DraftPackage, error) {
 	draft, err := s.Get(ctx, userID, id)
 	if err != nil {
 		return model.DraftPackage{}, err
 	}
+	if draft.ScenarioCost != nil {
+		return s.PrepareExpenseCostForDraft(ctx, userID, id, version, ids, draft.ScenarioCost.Filter)
+	}
 	if draft.ExpenseCostFilter == nil {
 		return model.DraftPackage{}, apperr.ErrNotFound
 	}
-	if draft.AppliedAt != nil || draft.Version != version {
-		return model.DraftPackage{}, fmt.Errorf("expense cost draft is finalized or changed: %w", apperr.ErrConflict)
+	if draft.Status() != model.DraftPackageOpen || draft.Version != version {
+		return model.DraftPackage{}, apperr.ErrConflict
 	}
 	return s.PrepareExpenseCost(ctx, userID, *draft.ExpenseCostFilter)
 }

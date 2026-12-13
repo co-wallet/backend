@@ -111,6 +111,11 @@ func TestMCPDraftHistoryAfterPartialConfirmation(t *testing.T) {
 	require.Equal(t, "applied", packages[0].Status)
 
 	require.NoError(t, f.accounts.RemoveMember(t.Context(), f.shared, f.otherID))
+	recipientView := callFinancialMCP[json.RawMessage](t, session, getDraftTool, lookup)
+	require.Contains(t, string(recipientView), `"readOnly":true`)
+	require.Contains(t, string(recipientView), "Protected transfer")
+	_, err := f.pool.Exec(t.Context(), `UPDATE accounts SET owner_id=$1 WHERE id=$2`, f.ownerID, eur)
+	require.NoError(t, err)
 	hidden := callFinancialMCP[json.RawMessage](t, session, getDraftTool, lookup)
 	for _, secret := range []string{f.shared, "Protected transfer", applied.Proposals[0].AppliedTransactionID, "5.2500", "560.0000", `"diagnostics"`} {
 		require.NotContains(t, string(hidden), secret)

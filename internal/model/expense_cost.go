@@ -5,11 +5,12 @@ import "time"
 // ExpenseCostFilter selects saved expenses by ID, or by an inclusive calendar
 // period with optional accounts. With neither, it selects the current month.
 type ExpenseCostFilter struct {
-	ExpenseIDs []string
-	AccountIDs []string
-	DateFrom   time.Time
-	DateTo     time.Time
-	TimeZone   string
+	OpeningRates []OpeningBalanceRate
+	ExpenseIDs   []string
+	AccountIDs   []string
+	DateFrom     time.Time
+	DateTo       time.Time
+	TimeZone     string
 	// Entries with a non-nil FeeExpenseIDs list override the saved evidence
 	// for that transfer. An explicit empty list confirms no separate fees.
 	Fees []TransferRateSelection
@@ -94,13 +95,15 @@ type ExpenseCostIssue struct {
 
 // ExpenseCostScope is the normalized selection for a single history snapshot.
 type ExpenseCostScope struct {
-	ExpenseIDs       []string
-	AccountIDs       []string
-	DateFrom         *time.Time
-	DateTo           *time.Time
-	PreviewAccountID *string
-	PreviewDate      *time.Time
-	FeeExpenseIDs    []string
+	AllVisible        bool
+	OpeningAccountIDs []string
+	ExpenseIDs        []string
+	AccountIDs        []string
+	DateFrom          *time.Time
+	DateTo            *time.Time
+	PreviewAccountID  *string
+	PreviewDate       *time.Time
+	FeeExpenseIDs     []string
 }
 
 type ExpenseCostHistory struct {
@@ -111,10 +114,18 @@ type ExpenseCostHistory struct {
 }
 
 type ExpenseCostAccount struct {
+	Name               string
+	OpeningBaseRate    *float64
 	ID                 string
 	Currency           string
 	InitialBalance     float64
 	InitialBalanceDate time.Time
+}
+
+type OpeningBalanceRate struct {
+	AccountID    string
+	BaseCurrency string
+	Rate         float64
 }
 
 // ExpenseCostEvent includes only the visible sides of a movement. ToAmount

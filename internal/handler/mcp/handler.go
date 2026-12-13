@@ -40,11 +40,14 @@ type costReader interface {
 }
 
 type draftPreparer interface {
+	PrepareExpenseCostForDraft(context.Context, string, string, int64, []string, model.ExpenseCostFilter) (model.DraftPackage, error)
 	PrepareExpenseCost(ctx context.Context, userID string, filter model.ExpenseCostFilter) (model.DraftPackage, error)
 	PrepareTransactionEdit(ctx context.Context, userID, id string, edit model.TransactionEdit) (model.DraftPackage, error)
 }
 
 type draftService interface {
+	transactionBatchWriter
+	transactionBatchEditor
 	draftPreparer
 	bankDraftWriter
 	draftReader
@@ -75,6 +78,8 @@ func New(services Services, appURL string) http.Handler {
 	registerAnalyticsTools(server, services.Analytics)
 	registerTransactionTools(server, services.History)
 	registerTransactionEditTool(server, services.Drafts, links)
+	registerTransactionBatchTool(server, services.Drafts, links)
+	registerTransactionBatchEditTool(server, services.Drafts, links)
 	registerExpenseCostTools(server, services.Costs, services.Drafts, links)
 	registerBankImportTools(server, services.Drafts, links)
 	registerDraftTools(server, services.Drafts, links)
