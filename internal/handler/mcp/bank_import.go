@@ -36,13 +36,13 @@ type bankImportRow struct {
 }
 
 type bankTransactionFields struct {
-	AccountID             string                `json:"accountId,omitempty" jsonschema:"Source account ID from list_accounts."`
+	AccountID             string                `json:"accountId,omitempty" jsonschema:"Source account ID from list_accounts, or list_transfer_accounts for an external transfer source. External sources allow transfers only; omit category, tags, shares and reporting currency fields."`
 	AccountName           string                `json:"accountName,omitempty" jsonschema:"Source account name when its ID is unknown."`
 	Date                  string                `json:"date,omitempty" jsonschema:"Recognized calendar date in YYYY-MM-DD format. Omit if unknown."`
 	Type                  model.TransactionType `json:"type,omitempty" jsonschema:"Known expense, income, or transfer. Omit if unclear. A cash withdrawal to a known cash account is a transfer. Never guess the destination account."`
 	SignedAmount          *float64              `json:"signedAmount,omitempty" jsonschema:"Keep the readable sign as printed for the shown account, including positive credits and negative debits. Omit only when unreadable."`
 	Currency              string                `json:"currency,omitempty"`
-	ToAccountID           string                `json:"toAccountId,omitempty"`
+	ToAccountID           string                `json:"toAccountId,omitempty" jsonschema:"Transfer destination ID from list_accounts or list_transfer_accounts. An external source requires your own personal or shared destination; an external destination requires your own personal source."`
 	ToAccountName         string                `json:"toAccountName,omitempty"`
 	ToCurrency            string                `json:"toCurrency,omitempty"`
 	ToAmount              *float64              `json:"toAmount,omitempty" jsonschema:"Positive amount credited to the destination account for a transfer."`

@@ -17,6 +17,7 @@ import (
 )
 
 type accountReader interface {
+	ListAvailableTransferAccounts(ctx context.Context, userID string) ([]model.TransferAccount, error)
 	ListByUser(ctx context.Context, userID string) ([]model.Account, error)
 	ListWithBalances(ctx context.Context, userID, currency string) ([]model.AccountWithBalance, error)
 	GetMembers(ctx context.Context, userID, accountID string) ([]model.AccountMember, error)
@@ -66,6 +67,7 @@ func New(services Services, appURL string) http.Handler {
 	})
 	links := draftLinks(strings.TrimRight(appURL, "/"))
 	registerAccountTools(server, services.Accounts)
+	registerTransferAccountTool(server, services.Accounts)
 	registerCategoryTools(server, services.Categories)
 	registerTagsTool(server, services.Tags)
 	registerCurrenciesTool(server, services.Currencies)

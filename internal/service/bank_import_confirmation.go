@@ -136,7 +136,7 @@ func (w draftWork) checkBankImportRow(ctx context.Context, userID string, row ba
 		if accountID == "" {
 			continue
 		}
-		if err := w.requireAccount(ctx, userID, accountID); err != nil {
+		if err := w.requireBankImportAccount(ctx, userID, accountID); err != nil {
 			return bankRowConflict(err)
 		}
 	}
@@ -163,11 +163,12 @@ func (w draftWork) restoreLegacyBankProposal(ctx context.Context, draft *model.D
 	if row.ProposalPosition != 0 || !legacy || !*row.Selected {
 		return nil
 	}
-	accounts, err := w.bankImport.accounts.ListByUser(ctx, draft.AuthorID)
+	accounts, err := w.bankImport.importAccounts(ctx, draft.AuthorID)
 	if err != nil {
 		return err
 	}
-	item := prepareBankImportRow(draft.BankImport.Submission.Rows[row.Position-1], row.Position, accounts)
+	input := draft.BankImport.Submission.Rows[row.Position-1]
+	item := prepareBankImportRow(input, row.Position, accounts.forRow(input))
 	item.state = draft.BankImport.Rows[row.Position]
 	item.applyTransactionDetails()
 	if item.create == nil {

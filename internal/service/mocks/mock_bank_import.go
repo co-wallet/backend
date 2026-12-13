@@ -42,6 +42,21 @@ func (m *MockBankImportAccounts) EXPECT() *MockBankImportAccountsMockRecorder {
 	return m.recorder
 }
 
+// ListAvailableTransferAccounts mocks base method.
+func (m *MockBankImportAccounts) ListAvailableTransferAccounts(ctx context.Context, userID string) ([]model.TransferAccount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAvailableTransferAccounts", ctx, userID)
+	ret0, _ := ret[0].([]model.TransferAccount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAvailableTransferAccounts indicates an expected call of ListAvailableTransferAccounts.
+func (mr *MockBankImportAccountsMockRecorder) ListAvailableTransferAccounts(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAvailableTransferAccounts", reflect.TypeOf((*MockBankImportAccounts)(nil).ListAvailableTransferAccounts), ctx, userID)
+}
+
 // ListByUser mocks base method.
 func (m *MockBankImportAccounts) ListByUser(ctx context.Context, userID string) ([]model.Account, error) {
 	m.ctrl.T.Helper()

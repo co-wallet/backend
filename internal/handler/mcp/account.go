@@ -49,7 +49,7 @@ func toAccount(a model.Account) account {
 func registerAccountTools(server *mcp.Server, accounts accountReader) {
 	registerTool(server, &mcp.Tool{
 		Name:        "list_accounts",
-		Description: "List the co-wallet accounts currently owned by or shared with the connected user.",
+		Description: "List the co-wallet accounts currently owned by or shared with the connected user. Use list_transfer_accounts for other users' personal accounts open to transfers.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, userID string, _ struct{}) (listAccountsResult, error) {
 		visible, err := accounts.ListByUser(ctx, userID)

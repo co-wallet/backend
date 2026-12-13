@@ -30,6 +30,7 @@ func TestBankImportService(t *testing.T) {
 func (s *bankImportSuite) SetupTest() {
 	ctrl := gomock.NewController(s.T())
 	s.accounts, s.lookup = mocks.NewMockBankImportAccounts(ctrl), mocks.NewMockBankImportLookup(ctrl)
+	s.accounts.EXPECT().ListAvailableTransferAccounts(gomock.Any(), "user").Return(nil, nil).AnyTimes()
 	s.review = service.NewBankImportService(s.accounts, s.lookup)
 }
 

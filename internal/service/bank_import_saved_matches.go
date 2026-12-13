@@ -67,11 +67,12 @@ func (w draftWork) loadSavedMatches(ctx context.Context, userID string, matches 
 
 // Recheck the row so bank drafts saved before comparisons were available work as well.
 func (s *BankImportService) findSavedRowMatches(ctx context.Context, draft model.DraftPackage, position int) ([]model.BankImportMatch, error) {
-	accounts, err := s.accounts.ListByUser(ctx, draft.AuthorID)
+	accounts, err := s.importAccounts(ctx, draft.AuthorID)
 	if err != nil {
 		return nil, err
 	}
-	item := prepareBankImportRow(draft.BankImport.Submission.Rows[position-1], position, accounts)
+	input := draft.BankImport.Submission.Rows[position-1]
+	item := prepareBankImportRow(input, position, accounts.forRow(input))
 	if item.create == nil {
 		return nil, nil
 	}
