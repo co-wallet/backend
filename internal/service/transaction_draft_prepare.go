@@ -72,6 +72,7 @@ func (w draftWork) prepare(ctx context.Context, userID string, p *model.DraftPro
 		if err != nil {
 			return err
 		}
+		before.ReadOnly = prepared.ReadOnly
 		if p.Before == nil {
 			p.Before, p.Change.ExpectedRevision = &before, &before.Revision
 		}

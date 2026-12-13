@@ -119,7 +119,7 @@ func TestExternalTransfers(t *testing.T) {
 	require.Equal(t, "EUR", listed[0].AccountTo.Currency)
 	require.ErrorIs(t, svc.Delete(ctx, recipient, created.ID), apperr.ErrForbidden)
 	_, err = svc.Update(ctx, recipient, created.ID, model.UpdateTransactionReq{Amount: ptr.To(1.0)})
-	require.ErrorIs(t, err, apperr.ErrForbidden)
+	require.NoError(t, err)
 	balances, err := accounts.ListBalancesByUser(ctx, recipient, "EUR")
 	require.NoError(t, err)
 	require.Equal(t, 90.0, balances[dst.ID].BalanceNative)

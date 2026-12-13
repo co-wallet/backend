@@ -127,7 +127,7 @@ func TestMCPTransactionHistoryFiltersAndPages(t *testing.T) {
 	require.Len(t, visible.Transactions, 2)
 	require.Equal(t, transfer.ID, visible.Transactions[0].ID)
 	require.Equal(t, shared.ID, visible.Transactions[1].ID)
-	require.Nil(t, visible.Transactions[0].Amount)
+	require.NotNil(t, visible.Transactions[0].Amount)
 	require.Empty(t, callFinancialMCP[page](t, other, listTransactionsTool, map[string]any{"search": "voucher"}).Transactions)
 	rejectFinancialMCP(t, other, listTransactionsTool, map[string]any{"userId": f.ownerID}, "userId")
 }
@@ -196,8 +196,8 @@ func TestMCPTransactionHistoryDetailsAndAccess(t *testing.T) {
 	require.Equal(t, outgoing.Description, incoming.Description)
 	require.Equal(t, outgoing.ToAmount, incoming.ToAmount)
 	require.Equal(t, outgoing.ToCurrency, incoming.ToCurrency)
-	require.Nil(t, incoming.Amount)
-	require.Empty(t, incoming.Currency)
+	require.Equal(t, outgoing.Amount, incoming.Amount)
+	require.Equal(t, outgoing.Currency, incoming.Currency)
 	require.Empty(t, incoming.DefaultCurrency)
 	require.Nil(t, incoming.DefaultCurrencyAmount)
 	require.Nil(t, incoming.UserShareAmount)
@@ -222,7 +222,7 @@ func TestMCPTransactionHistorySameCurrencyTransfer(t *testing.T) {
 	other := connectFinancialMCP(t, f, f.otherID)
 	got := callFinancialMCP[historyTransaction](t, other, getTransactionTool, map[string]string{"transactionId": transfer.ID})
 	require.True(t, got.ReadOnly)
-	require.Nil(t, got.Amount)
+	require.Equal(t, ptr.To(12.50), got.Amount)
 	require.Equal(t, ptr.To(12.50), got.ToAmount)
 	require.Equal(t, "RUB", got.ToCurrency)
 }

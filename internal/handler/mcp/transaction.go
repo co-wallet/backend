@@ -38,7 +38,7 @@ type historyTransaction struct {
 	AccountID              string                `json:"accountId"`
 	AccountName            string                `json:"accountName"`
 	AccountOwnerUsername   string                `json:"accountOwnerUsername"`
-	Amount                 *float64              `json:"amount,omitempty" jsonschema:"Amount in the source currency. Omitted for a recipient-only transfer view."`
+	Amount                 *float64              `json:"amount,omitempty" jsonschema:"Amount in the source currency."`
 	Currency               string                `json:"currency,omitempty"`
 	ToAccountID            *string               `json:"toAccountId,omitempty"`
 	ToAccountName          string                `json:"toAccountName,omitempty"`
@@ -105,9 +105,7 @@ func toHistoryTransaction(tx model.Transaction, userID string) historyTransactio
 			out.ToAmount = ptr.To(tx.Amount)
 		}
 	}
-	if !tx.ReadOnly {
-		out.Amount, out.Currency = ptr.To(tx.Amount), tx.Currency
-	}
+	out.Amount, out.Currency = ptr.To(tx.Amount), tx.Currency
 	for i, tag := range tx.Tags {
 		out.Tags[i] = historyTag{ID: tag.ID, Name: tag.Name}
 	}

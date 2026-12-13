@@ -261,7 +261,7 @@ func (s *TransactionService) prepareUpdate(ctx context.Context, userID string, e
 		return model.Transaction{}, err
 	}
 	if !isMember {
-		return model.Transaction{}, fmt.Errorf("not a member of account: %w", apperr.ErrForbidden)
+		return s.prepareRecipientUpdate(ctx, userID, existing, req)
 	}
 
 	accountChanged := req.AccountID != nil && *req.AccountID != existing.AccountID
@@ -421,7 +421,8 @@ func (s *TransactionService) writeUpdate(ctx context.Context, userID string, exi
 			return model.Transaction{}, err
 		}
 	}
-	return tx, nil
+	tx.ReadOnly = existing.ReadOnly
+	return transferView(tx), nil
 }
 
 func (s *TransactionService) Delete(ctx context.Context, userID, id string) error {
