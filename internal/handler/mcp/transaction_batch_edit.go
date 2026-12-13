@@ -21,7 +21,7 @@ type transactionProposalEdit struct {
 type transactionBatchEditRequest struct {
 	draftLookup
 	Version int64                     `json:"version" jsonschema:"Current package version."`
-	Edits   []transactionProposalEdit `json:"edits" jsonschema:"Between 1 and 100 proposal changes, applied atomically to the draft."`
+	Edits   []transactionProposalEdit `json:"edits" jsonschema:"Between 1 and 250 proposal changes, applied atomically to the draft."`
 }
 
 func registerTransactionBatchEditTool(server *mcp.Server, drafts transactionBatchEditor, links draftLinks) {

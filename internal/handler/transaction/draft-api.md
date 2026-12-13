@@ -9,7 +9,7 @@ access-токен co-wallet. Токен MCP не даёт доступа к эт
 
 | Метод и путь | Запрос | Результат |
 | --- | --- | --- |
-| `POST /` | `source`, необязательная `diagnostics`, массив `proposals` из 1–100 предложений | `201`, новый пакет |
+| `POST /` | `source`, необязательная `diagnostics`, массив `proposals` из 1–250 предложений | `201`, новый пакет |
 | `GET /?page=1&view=active` | Страница с 1, режим `active` по умолчанию или `history` | `200`, до 50 пакетов от новых к старым, без строк и диагностики |
 | `GET /{packageId}` | — | `200`, пакет со строками, включая окончательный результат |
 | `PATCH /{packageId}/proposals/{proposalId}` | Текущая `version` и хотя бы одно поле из `create`, `update`, `diagnostics`, `excluded` | `200`, обновлённый пакет |
@@ -200,7 +200,7 @@ ID возвращает сохранённый результат без зап�
 | `prepare_bank_import` | `rows` с распознанными и редактируемыми полями, необязательные `controls`, `packageId` и `version` для замены выписки | Открытый банковский пакет со ссылкой и диагностикой |
 | `edit_bank_import_row` | `packageId`, `version`, `position` и полный объект `row` | Банковский пакет с обновлённой строкой, версией и диагностикой |
 | `prepare_transaction_edit` | Точный `transactionId` и изменяемые поля операции, включая `toAmount`, `defaultCurrencyAmount`, `clearFields` | Пакет `transaction_edit` с одной правкой, снимками до и после и ссылкой для подтверждения |
-| `prepare_transaction_batch` | Стабильный `requestKey`, `operations` из 1–100 добавлений, правок или удалений | Идемпотентный смешанный пакет `transaction_batch` |
+| `prepare_transaction_batch` | Стабильный `requestKey`, `operations` из 1–250 добавлений, правок или удалений | Идемпотентный смешанный пакет `transaction_batch` |
 | `edit_transaction_batch` | `packageId`, `version`, массив `edits` с `proposalId` и `create`, `update` или `excluded` | Атомарная правка нескольких предложений; поля `update` объединяются с запланированными |
 | `prepare_expense_cost` | Фильтр расходов, необязательные `packageId`, `version`, `proposalIds`, `openingRates` | FIFO по сохранённой истории или выбранным изменениям открытого смешанного пакета |
 | `list_draft_packages` | Необязательные `page` от 1 и `view` (`active` по умолчанию или `history`) | До 50 пакетов автора от новых к старым. Завершённые банковские пакеты доступны в истории |

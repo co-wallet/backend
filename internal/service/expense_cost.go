@@ -179,9 +179,8 @@ func (s *ExpenseCostService) readCostHistory(ctx context.Context, userID string,
 }
 
 func expenseCostIDs(rawIDs []string) ([]string, error) {
-	const maxIDs = 100
-	if len(rawIDs) > maxIDs {
-		return nil, fmt.Errorf("select at most %d IDs: %w", maxIDs, apperr.ErrValidation)
+	if len(rawIDs) > maxDraftProposals {
+		return nil, fmt.Errorf("select at most %d IDs: %w", maxDraftProposals, apperr.ErrValidation)
 	}
 	seen := make(map[uuid.UUID]bool, len(rawIDs))
 	ids := make([]string, 0, len(rawIDs))
