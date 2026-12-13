@@ -22,7 +22,7 @@ type batchOperation struct {
 }
 type transactionBatchRequest struct {
 	RequestKey string           `json:"requestKey" jsonschema:"Unique stable key for this exact request. Reuse it for retries; use a new key for a different package."`
-	Operations []batchOperation `json:"operations" jsonschema:"Between 1 and 100 create, update and delete proposals, freely mixed."`
+	Operations []batchOperation `json:"operations" jsonschema:"Between 1 and 250 create, update and delete proposals, freely mixed."`
 }
 
 func registerTransactionBatchTool(server *mcp.Server, drafts transactionBatchWriter, links draftLinks) {

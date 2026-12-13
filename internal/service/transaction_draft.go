@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxDraftProposals = 100
+	maxDraftProposals = 250
 	draftPageSize     = 50
 )
 

@@ -16,7 +16,7 @@ import (
 type bankImportRequest struct {
 	PackageID string              `json:"packageId,omitempty" jsonschema:"Existing package ID to revise. Resend all rows and controls with its current version."`
 	Version   int64               `json:"version,omitempty" jsonschema:"Version of the existing package to revise."`
-	Rows      []bankImportRow     `json:"rows" jsonschema:"Send every visible operation from every screenshot in order, including unreadable and duplicate rows. Send at most 100 rows."`
+	Rows      []bankImportRow     `json:"rows" jsonschema:"Send every visible operation from every screenshot in order, including unreadable and duplicate rows. Send at most 250 rows."`
 	Controls  []bankImportControl `json:"controls,omitempty" jsonschema:"Optional totals printed by the bank for reconciliation."`
 }
 
