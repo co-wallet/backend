@@ -157,7 +157,7 @@ func (w draftWork) expenseCostProposal(ctx context.Context, calculation model.Ex
 	return proposal, nil
 }
 
-func (w draftWork) prepareExpenseCostSelection(ctx context.Context, draft model.DraftPackage, order []int) ([]int, error) {
+func (w draftWork) prepareExpenseCostSelection(ctx context.Context, draft *model.DraftPackage, order []int) ([]int, error) {
 	if err := w.repo.LockExpenseCostHistory(ctx, true); err != nil {
 		if !errors.Is(err, apperr.ErrConflict) {
 			return nil, err
@@ -178,8 +178,14 @@ func (w draftWork) prepareExpenseCostSelection(ctx context.Context, draft model.
 	}
 	conflict := &DraftConfirmationConflict{}
 	for _, i := range order {
-		p := draft.Proposals[i]
-		reason, err := w.expenseCostConflict(ctx, draft.AuthorID, p, current[p.Change.TransactionID])
+		p := &draft.Proposals[i]
+		var reason model.DraftConflictReason
+		var err error
+		if p.ExpenseCost == nil {
+			reason, err = w.manualCostConflict(ctx, draft.AuthorID, p)
+		} else {
+			reason, err = w.expenseCostConflict(ctx, draft.AuthorID, *p, current[p.Change.TransactionID])
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -224,4 +230,18 @@ func (w draftWork) expenseCostConflict(ctx context.Context, userID string, p mod
 		return model.DraftCostStale, nil
 	}
 	return "", nil
+}
+
+func (w draftWork) manualCostConflict(ctx context.Context, userID string, p *model.DraftProposal) (model.DraftConflictReason, error) {
+	if p.Status != model.DraftPending {
+		return model.DraftNotPending, nil
+	}
+	err := w.requireSnapshotAccess(ctx, userID, *p)
+	if err == nil {
+		err = w.prepare(ctx, userID, p)
+	}
+	if reason := draftConflictReason(err); reason != "" {
+		return reason, nil
+	}
+	return "", err
 }

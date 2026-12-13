@@ -44,3 +44,52 @@ func TestMixedTransactionDraft(t *testing.T) {
 	f.call(t, http.MethodPost, draftPath+"/"+draft.ID+"/confirm", f.ownerToken, confirmDraftBody(draft, 0, 1, 2, 3), http.StatusOK, nil)
 	require.Equal(t, 3, f.count(t))
 }
+
+func TestMixedDraftUnselectedActionsAreNotApplied(t *testing.T) {
+	for omitted := range 3 {
+		t.Run([]string{"create", "update", "delete"}[omitted], func(t *testing.T) {
+			f := newDraftTestFixture(t)
+			changed := f.createTransaction(t, f.shared, 10)
+			deleted := f.createTransaction(t, f.shared, 5)
+			draft := f.createPackage(t, f.ownerToken,
+				map[string]any{"create": draftNewTransaction(f.shared, 7)},
+				map[string]any{"transactionId": changed.ID, "update": map[string]any{"amount": 20}},
+				map[string]any{"transactionId": deleted.ID, "delete": true})
+			selected := []int{}
+			for i := range 3 {
+				if i != omitted {
+					selected = append(selected, i)
+				}
+			}
+			f.call(t, http.MethodPost, draftPath+"/"+draft.ID+"/confirm", f.ownerToken, confirmDraftBody(draft, selected...), http.StatusOK, nil)
+			count := 2
+			if omitted != 0 {
+				count++
+			}
+			if omitted != 2 {
+				count--
+			}
+			require.Equal(t, count, f.count(t))
+			var saved testDraftTransaction
+			f.call(t, http.MethodGet, "/api/transactions/"+changed.ID, f.ownerToken, nil, http.StatusOK, &saved)
+			amount := 20.0
+			if omitted == 1 {
+				amount = 10
+			}
+			require.Equal(t, amount, saved.Amount)
+			status := http.StatusNotFound
+			if omitted == 2 {
+				status = http.StatusOK
+			}
+			f.call(t, http.MethodGet, "/api/transactions/"+deleted.ID, f.ownerToken, nil, status, nil)
+		})
+	}
+}
+
+func TestMixedDraftCannotChangeOperationKind(t *testing.T) {
+	f := newDraftTestFixture(t)
+	draft := f.createPackage(t, f.ownerToken, map[string]any{"create": draftNewTransaction(f.shared, 7)})
+	f.call(t, http.MethodPatch, draftPath+"/"+draft.ID+"/proposals/"+draft.Proposals[0].ID, f.ownerToken,
+		map[string]any{"version": draft.Version, "update": map[string]any{"amount": 20}}, http.StatusBadRequest, nil)
+	require.Zero(t, f.count(t))
+}
