@@ -19,6 +19,8 @@ type expenseCostLedger struct {
 	allocatedFees map[string]string
 	orderTies     map[expenseEventOrder]int
 	creditTies    map[expenseEventOrder]bool
+	stableOrders  map[string]bool
+	prices        map[string]string
 }
 
 type expenseAccountLedger struct {
@@ -49,6 +51,7 @@ func newExpenseCostLedger(history model.ExpenseCostHistory, fees []model.Transfe
 		baseCurrency: history.BaseCurrency, accounts: make(map[string]*expenseAccountLedger, len(history.Accounts)),
 		transferFees: make(map[string]expenseCostFees), allocatedFees: make(map[string]string),
 		orderTies: make(map[expenseEventOrder]int), creditTies: make(map[expenseEventOrder]bool),
+		prices: make(map[string]string),
 	}
 	for _, account := range history.Accounts {
 		state := &expenseAccountLedger{
@@ -92,7 +95,7 @@ func newExpenseCostLedger(history model.ExpenseCostHistory, fees []model.Transfe
 	return l, nil
 }
 
-func (l *expenseCostLedger) replay(ctx context.Context, events []model.ExpenseCostEvent, preview *model.ExpenseCostEvent) ([]model.ExpenseCost, error) {
+func (l *expenseCostLedger) replayOrdered(ctx context.Context, events []model.ExpenseCostEvent, preview *model.ExpenseCostEvent) ([]model.ExpenseCost, error) {
 	results := []model.ExpenseCost{}
 	for _, event := range events {
 		if err := ctx.Err(); err != nil {
@@ -101,28 +104,38 @@ func (l *expenseCostLedger) replay(ctx context.Context, events []model.ExpenseCo
 		if preview != nil && event.Date.After(preview.Date) {
 			break
 		}
-		switch event.Type {
-		case model.TransactionTypeExpense:
-			if result := l.expense(event); event.Selected {
-				results = append(results, result)
-			}
-		case model.TransactionTypeIncome:
-			if account := l.accountAt(event.AccountID, event.Date); account != nil {
-				l.advance(account, event, "income")
-				lot := unknownExpenseLot(moneyRat(event.Amount), model.ExpenseCostUncostedIncome)
-				if account.account.Currency == l.baseCurrency {
-					lot = nativeExpenseLot(lot.native)
-				}
-				account.credit(lot)
-			}
-		case model.TransactionTypeTransfer:
-			l.transfer(event)
+		result := l.applyEvent(event)
+		if event.Type == model.TransactionTypeExpense && event.Selected {
+			results = append(results, result)
 		}
 	}
 	if preview != nil {
 		results = append(results, l.expense(*preview))
 	}
 	return results, nil
+}
+
+func (l *expenseCostLedger) applyEvent(event model.ExpenseCostEvent) model.ExpenseCost {
+	switch event.Type {
+	case model.TransactionTypeExpense:
+		return l.expense(event)
+	case model.TransactionTypeIncome:
+		l.income(event)
+	case model.TransactionTypeTransfer:
+		l.transfer(event)
+	}
+	return model.ExpenseCost{}
+}
+
+func (l *expenseCostLedger) income(event model.ExpenseCostEvent) {
+	if account := l.accountAt(event.AccountID, event.Date); account != nil {
+		l.advance(account, event, "income")
+		lot := unknownExpenseLot(moneyRat(event.Amount), model.ExpenseCostUncostedIncome)
+		if account.account.Currency == l.baseCurrency {
+			lot = nativeExpenseLot(lot.native)
+		}
+		account.credit(lot)
+	}
 }
 
 func (l *expenseCostLedger) expense(event model.ExpenseCostEvent) model.ExpenseCost {
@@ -150,6 +163,13 @@ func (l *expenseCostLedger) expense(event model.ExpenseCostEvent) model.ExpenseC
 	}
 	if !event.Selected && event.ID != "" {
 		return model.ExpenseCost{}
+	}
+	l.prices[event.ID] = expenseOrderPrice(lots, issues)
+	if l.stableOrders[event.ID] {
+		issues = withoutExpenseOrderIssue(issues)
+		for i := range lots {
+			lots[i].issues = withoutExpenseOrderIssue(lots[i].issues)
+		}
 	}
 	return resultExpenseCost(event, l.baseCurrency, basis, lots, issues)
 }

@@ -190,3 +190,25 @@ func TestExpenseCreateHistoryBusy(t *testing.T) {
 	require.NoError(t, other.Rollback(t.Context()))
 	f.call(t, http.MethodPost, "/api/transactions", f.otherToken, input, http.StatusCreated, nil)
 }
+
+func TestExpenseCreateOrderIndependentHistory(t *testing.T) {
+	f := newExpenseCreateFixture(t)
+	_, err := f.pool.Exec(t.Context(), `DELETE FROM transactions WHERE id = $1`, f.fee)
+	require.NoError(t, err)
+	// A batch-import timestamp ties the second topup to an uncosted cent.
+	f.operation(t, f.amd, nil, "income", "AMD", .01, nil, 4, 10, "import rounding")
+	f.operation(t, f.amd, nil, "expense", "AMD", 4000, nil, 5, 10, "consume the older topup")
+	f.operation(t, f.amd, nil, "expense", "AMD", 100, nil, 6, 10, "subscription")
+	f.operation(t, f.amd, nil, "expense", "AMD", 200, nil, 6, 10, "another subscription")
+	var preview expensecost.Details
+	f.call(t, http.MethodPost, expensePreviewPath, f.otherToken, expensePreviewInput(f.amd, "2026-12-14", 169.98), http.StatusOK, &preview)
+	require.Empty(t, preview.Issues)
+	require.Equal(t, ptr.To(49.9941), preview.StorageBaseAmount)
+	require.Empty(t, preview.Parts[0].Issues)
+	var created testDraftTransaction
+	f.call(t, http.MethodPost, "/api/transactions", f.otherToken, expenseCreateInput(f.amd, "AMD", "2026-12-14", 169.98), http.StatusCreated, &created)
+	require.Equal(t, preview.StorageBaseAmount, created.DefaultCurrencyAmount)
+	var saved testDraftTransaction
+	f.call(t, http.MethodGet, "/api/transactions/"+created.ID, f.otherToken, nil, http.StatusOK, &saved)
+	require.Equal(t, preview.StorageBaseAmount, saved.DefaultCurrencyAmount)
+}
