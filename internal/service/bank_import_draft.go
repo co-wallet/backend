@@ -243,7 +243,7 @@ func (w draftWork) prepareBankImportProposals(ctx context.Context, draft model.D
 func (w draftWork) bankImportAccess(ctx context.Context, draft model.DraftPackage) error {
 	if draft.BankImport != nil {
 		for _, id := range draft.BankImport.AccountIDs {
-			if err := w.requireAccount(ctx, draft.AuthorID, id); err != nil {
+			if err := w.requireBankImportAccount(ctx, draft.AuthorID, id); err != nil {
 				return err
 			}
 		}

@@ -45,9 +45,9 @@ func (r *BankImportRepository) Candidates(ctx context.Context, userID, existingP
 		SELECT t.id::text, '', '', t.account_id::text, COALESCE(t.to_account_id::text, ''),
 			t.date, t.type, t.amount, COALESCE(t.to_amount, 0), t.currency, COALESCE(t.description, ''), NULL::jsonb
 		FROM transactions t
-		JOIN available_accounts a ON a.id = t.account_id
+		JOIN accounts a ON a.id = t.account_id AND a.deleted_at IS NULL
 		WHERE t.account_id = ANY($3::uuid[]) AND t.date = ANY($4::date[])
-			AND (t.to_account_id IS NULL OR t.to_account_id IN (SELECT id FROM available_accounts))
+			AND (t.account_id IN (SELECT id FROM available_accounts) OR t.to_account_id IN (SELECT id FROM available_accounts))
 		UNION ALL
 		SELECT d.proposal->>'AppliedTransactionID', d.package_id::text, d.proposal->>'ID', a.id::text,
 			COALESCE(d.snapshot->>'ToAccountID', ''), left(d.snapshot->>'Date', 10)::date,
@@ -55,17 +55,17 @@ func (r *BankImportRepository) Candidates(ctx context.Context, userID, existingP
 			COALESCE((d.snapshot->>'ToAmount')::numeric, 0), d.snapshot->>'Currency',
 			COALESCE(d.snapshot->>'Description', ''), d.diagnostics
 		FROM draft_rows d
-		JOIN available_accounts a ON a.id = (d.snapshot->>'AccountID')::uuid
+		JOIN accounts a ON a.id = (d.snapshot->>'AccountID')::uuid AND a.deleted_at IS NULL
 		LEFT JOIN transactions t ON t.id = NULLIF(d.proposal->>'AppliedTransactionID', '')::uuid
 		WHERE (a.id = ANY($3::uuid[]) OR d.diagnostics->>'sourceRowKey' = ANY($5::text[])
 			OR d.diagnostics->>'bankOperationKey' = ANY($5::text[]))
-			AND (d.snapshot->>'ToAccountID' IS NULL OR (d.snapshot->>'ToAccountID')::uuid IN (SELECT id FROM available_accounts))
+			AND (a.id IN (SELECT id FROM available_accounts) OR (d.snapshot->>'ToAccountID')::uuid IN (SELECT id FROM available_accounts))
 			AND (
 				(d.proposal->>'Status' = 'pending' AND (left(d.snapshot->>'Date', 10)::date = ANY($4::date[])
 					OR d.diagnostics->>'bankOperationKey' = ANY($5::text[]) OR d.diagnostics->>'screenshotRowKey' = ANY($5::text[])
 					OR d.diagnostics->>'sourceRowKey' = ANY($5::text[])))
-				OR (d.proposal->>'Status' = 'applied' AND (t.id IS NULL OR (t.account_id IN (SELECT id FROM available_accounts)
-					AND (t.to_account_id IS NULL OR t.to_account_id IN (SELECT id FROM available_accounts)))))
+				OR (d.proposal->>'Status' = 'applied' AND (t.id IS NULL OR t.account_id IN (SELECT id FROM available_accounts)
+					OR t.to_account_id IN (SELECT id FROM available_accounts)))
 			)
 			AND (d.proposal->>'Status' = 'pending' OR d.diagnostics->>'bankOperationKey' = ANY($5::text[])
 				OR d.diagnostics->>'screenshotRowKey' = ANY($5::text[]) OR d.diagnostics->>'sourceRowKey' = ANY($5::text[]))

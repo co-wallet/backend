@@ -101,17 +101,8 @@ func (w draftWork) requireSnapshotAccess(ctx context.Context, userID string, p m
 			if err := w.requireAccounts(ctx, userID, snapshot.AccountID, snapshot.ToAccountID); err != nil {
 				return err
 			}
+			*snapshot = transferView(*snapshot)
 		}
-	}
-	return nil
-}
-
-func (w draftWork) requireAccounts(ctx context.Context, userID, source string, destination *string) error {
-	if err := w.requireAccount(ctx, userID, source); err != nil {
-		return err
-	}
-	if destination != nil && *destination != source {
-		return w.requireAccount(ctx, userID, *destination)
 	}
 	return nil
 }

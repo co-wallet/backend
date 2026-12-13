@@ -23,6 +23,7 @@ import (
 
 type BankImportAccounts interface {
 	ListByUser(ctx context.Context, userID string) ([]model.Account, error)
+	ListAvailableTransferAccounts(ctx context.Context, userID string) ([]model.TransferAccount, error)
 }
 
 type BankImportLookup interface {
@@ -62,27 +63,17 @@ func (s *BankImportService) Review(ctx context.Context, userID string, req model
 }
 
 func (s *BankImportService) review(ctx context.Context, userID string, req model.BankImportRequest, states map[int]model.BankImportRowState) (model.BankImportReview, error) {
-	if err := validateBankImportBatch(req); err != nil {
-		return model.BankImportReview{}, err
-	}
-	if req.ExistingPackageID != "" {
-		id, err := uuid.Parse(req.ExistingPackageID)
-		if err != nil {
-			return model.BankImportReview{}, fmt.Errorf("invalid existing package ID: %w", apperr.ErrValidation)
-		}
-		req.ExistingPackageID = id.String()
-	}
-	controls, err := bankImportControls(req.Controls)
+	req, controls, err := normalizeBankImportBatch(req)
 	if err != nil {
 		return model.BankImportReview{}, err
 	}
-	accounts, err := s.accounts.ListByUser(ctx, userID)
+	accounts, err := s.importAccounts(ctx, userID)
 	if err != nil {
 		return model.BankImportReview{}, fmt.Errorf("list accounts for bank import: %w", err)
 	}
 	items := make([]bankImportItem, len(req.Rows))
 	for i, row := range req.Rows {
-		items[i] = prepareBankImportRow(row, i+1, accounts)
+		items[i] = prepareBankImportRow(row, i+1, accounts.forRow(row))
 		items[i].state = states[i+1]
 		items[i].applyTransactionDetails()
 	}
@@ -107,6 +98,21 @@ func (s *BankImportService) review(ctx context.Context, userID string, req model
 	result.Totals, result.Reconciliation = summarizeBankImport(items, controls)
 	result.EvidenceAccountIDs = bankImportEvidence(items)
 	return result, nil
+}
+
+func normalizeBankImportBatch(req model.BankImportRequest) (model.BankImportRequest, map[importControlKey]int64, error) {
+	if err := validateBankImportBatch(req); err != nil {
+		return req, nil, err
+	}
+	if req.ExistingPackageID != "" {
+		id, err := uuid.Parse(req.ExistingPackageID)
+		if err != nil {
+			return req, nil, fmt.Errorf("invalid existing package ID: %w", apperr.ErrValidation)
+		}
+		req.ExistingPackageID = id.String()
+	}
+	controls, err := bankImportControls(req.Controls)
+	return req, controls, err
 }
 
 func (i *bankImportItem) applyTransactionDetails() {
