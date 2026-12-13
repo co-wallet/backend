@@ -63,7 +63,7 @@ func TestBankImportReviewFindsVisibleDraftsAndSavedOperations(t *testing.T) {
 	require.Empty(t, review(f.otherID, "", line).Rows[0].Matches[0].PackageID)
 	otherMerchant := overlap
 	otherMerchant.Description = "Transit"
-	require.Equal(t, model.BankImportSelected, review(f.ownerID, "", otherMerchant).Rows[0].Status)
+	require.Equal(t, model.BankImportPossibleDuplicate, review(f.ownerID, "", otherMerchant).Rows[0].Status)
 
 	_, err = f.pool.Exec(ctx, `DELETE FROM account_members WHERE account_id = $1 AND user_id = $2`, f.shared, f.otherID)
 	require.NoError(t, err)

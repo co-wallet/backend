@@ -65,7 +65,6 @@ func (h *DraftHandler) editBankRow(w http.ResponseWriter, r *http.Request) {
 			CategoryID: row.CategoryID, Tags: row.Tags, ExchangeRate: row.ExchangeRate, DefaultCurrency: row.DefaultCurrency,
 			DefaultCurrencyAmount: row.DefaultCurrencyAmount, Shares: details,
 		}
-		edit.RestorePossibleDuplicate = row.IncludePossibleDuplicate
 	}
 	result, err := h.drafts.EditBankImportRow(r.Context(), middleware.UserIDFromCtx(r.Context()), chi.URLParam(r, "packageID"), edit)
 	writeDraft(w, result, http.StatusOK, err)

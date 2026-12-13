@@ -31,8 +31,8 @@ type bankImportRow struct {
 	BankOperationID          string `json:"bankOperationId,omitempty" jsonschema:"Stable operation ID issued by the bank, if available."`
 	ScreenshotID             string `json:"screenshotId,omitempty" jsonschema:"For every screenshot row, send its original image's stable opaque identifier. Reuse it on repeat submissions."`
 	ScreenshotRow            int    `json:"screenshotRow,omitempty" jsonschema:"One-based row position on that screenshot. Count unreadable rows too."`
-	Excluded                 bool   `json:"excluded,omitempty" jsonschema:"Legacy field. co-wallet ignores this flag for new submissions. The user can exclude a row in the review screen."`
-	IncludePossibleDuplicate bool   `json:"includePossibleDuplicate,omitempty" jsonschema:"Legacy field. The user can restore a duplicate in the review screen."`
+	Excluded                 *bool  `json:"excluded,omitempty" jsonschema:"Set true to deselect this row; false to explicitly select it even when duplicate. Omit for automatic duplicate selection."`
+	IncludePossibleDuplicate bool   `json:"includePossibleDuplicate,omitempty" jsonschema:"Deprecated and ignored. Use excluded=false to select a duplicate."`
 }
 
 type bankTransactionFields struct {
@@ -62,9 +62,10 @@ type bankImportShare struct {
 
 type bankImportEditRequest struct {
 	draftLookup
-	Version  int64                 `json:"version" jsonschema:"Current package version from get_draft_package."`
-	Position int                   `json:"position" jsonschema:"One-based diagnostics.rows position. Do not use proposalPosition."`
-	Row      bankTransactionFields `json:"row" jsonschema:"Complete replacement of the editable transaction fields. Copy fields to keep from get_draft_package. Omit optional fields to clear them. Original bank and screenshot identifiers are preserved."`
+	Version  int64                  `json:"version" jsonschema:"Current package version from get_draft_package."`
+	Position int                    `json:"position" jsonschema:"One-based diagnostics.rows position. Do not use proposalPosition."`
+	Excluded *bool                  `json:"excluded,omitempty" jsonschema:"Set true to deselect the row or false to select it even when duplicate. Provide either excluded or row."`
+	Row      *bankTransactionFields `json:"row,omitempty" jsonschema:"Complete replacement of the editable transaction fields. Copy fields to keep from get_draft_package. Omit optional fields to clear them. Original bank and screenshot identifiers are preserved."`
 }
 
 type bankImportControl struct {
@@ -101,9 +102,15 @@ func registerBankImportTools(server *mcp.Server, drafts bankDraftWriter, links d
 		if err != nil {
 			return bankImportResult{}, err
 		}
-		row := input.Row.modelRow()
+		var row *model.BankImportRow
+		var details *model.BankImportTransactionDetails
+		if input.Row != nil {
+			value := input.Row.modelRow()
+			row = &value
+			details = input.Row.details()
+		}
 		draft, err := drafts.EditBankImportRow(ctx, userID, id, model.BankImportRowEdit{
-			Version: input.Version, Position: input.Position, Row: &row, Details: input.Row.details(),
+			Version: input.Version, Position: input.Position, Row: row, Details: details, Excluded: input.Excluded,
 		})
 		if err != nil {
 			return bankImportResult{}, err
@@ -130,7 +137,13 @@ func (in bankImportRequest) request() model.BankImportRequest {
 		item := row.modelRow()
 		item.Bank, item.BankOperationID = row.Bank, row.BankOperationID
 		item.ScreenshotID, item.ScreenshotRow = row.ScreenshotID, row.ScreenshotRow
-		item.Excluded, item.IncludePossibleDuplicate = row.Excluded, row.IncludePossibleDuplicate
+		if row.Excluded != nil {
+			if out.Selection == nil {
+				out.Selection = make(map[int]bool)
+			}
+			out.Selection[len(out.Rows)+1] = !*row.Excluded
+		}
+		item.IncludePossibleDuplicate = row.IncludePossibleDuplicate
 		item.BankImportTransactionDetails = row.details()
 		out.Rows = append(out.Rows, item)
 	}

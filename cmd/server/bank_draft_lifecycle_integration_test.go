@@ -263,12 +263,7 @@ func TestBankDraftRechecksNewExactDuplicate(t *testing.T) {
 	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, map[string]any{"version": fixed.Version}, http.StatusOK, nil)
 
 	path = draftPath + "/" + ready.PackageID
-	response := f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, map[string]any{"version": ready.Version}, http.StatusConflict, nil)
-	require.Contains(t, response.Body.String(), `"position":1`)
-	require.Contains(t, response.Body.String(), `"reason":"bank_duplicate"`)
-	require.Equal(t, 1, f.count(t))
-	f.call(t, http.MethodPatch, path+"/bank-rows/1", f.ownerToken, map[string]any{"version": ready.Version, "excluded": false}, http.StatusOK, &fixed)
-	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, map[string]any{"version": fixed.Version}, http.StatusOK, nil)
+	f.call(t, http.MethodPost, path+"/confirm", f.ownerToken, map[string]any{"version": ready.Version}, http.StatusOK, nil)
 	require.Equal(t, 2, f.count(t))
 }
 

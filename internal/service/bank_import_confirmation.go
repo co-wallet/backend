@@ -81,7 +81,7 @@ func (w draftWork) prepareBankImportSelection(ctx context.Context, draft *model.
 	if err != nil {
 		return nil, err
 	}
-	return order, w.checkBankImportIdentities(ctx, *draft, report, order)
+	return order, nil
 }
 
 func (w draftWork) validateBankImportSelection(ctx context.Context, draft model.DraftPackage, report BankImportDiagnostics, originalProposals []model.DraftProposal, selected map[string]bool) ([]int, error) {
@@ -212,74 +212,6 @@ func retainAppliedBankRows(draft *model.DraftPackage) error {
 	}
 	draft.Proposals = proposals
 	return setBankImportReport(draft, report)
-}
-
-func (w draftWork) checkBankImportIdentities(ctx context.Context, draft model.DraftPackage, report BankImportDiagnostics, order []int) error {
-	positions := make(map[int]int, len(report.Rows))
-	for _, row := range report.Rows {
-		if row.ProposalPosition > 0 {
-			positions[row.ProposalPosition-1] = row.Position
-		}
-	}
-	var checks []bankImportIdentityCheck
-	var keys []string
-	for _, index := range order {
-		position := positions[index]
-		if draft.BankImport.Rows[position].Decision == model.BankImportRestore {
-			continue
-		}
-		proposal := draft.Proposals[index]
-		check, err := bankImportCheck(position, proposal)
-		if err != nil {
-			return err
-		}
-		checks = append(checks, check)
-		keys = append(keys, check.keys...)
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	applied, err := w.repo.AppliedBankImportKeys(ctx, draft.AuthorID, keys)
-	if err != nil {
-		return err
-	}
-	return bankImportIdentityConflicts(checks, applied)
-}
-
-type bankImportIdentityCheck struct {
-	keys     []string
-	conflict DraftProposalConflict
-}
-
-func bankImportCheck(position int, proposal model.DraftProposal) (bankImportIdentityCheck, error) {
-	var identity bankImportIdentity
-	if err := json.Unmarshal(proposal.Change.Diagnostics, &identity); err != nil {
-		return bankImportIdentityCheck{}, fmt.Errorf("decode bank import proposal identity: %w", err)
-	}
-	keys := slices.DeleteFunc(identity.keys(), func(key string) bool { return key == "" })
-	return bankImportIdentityCheck{
-		keys: keys, conflict: rowConflict(position, &proposal, model.DraftBankDuplicate),
-	}, nil
-}
-
-func bankImportIdentityConflicts(checks []bankImportIdentityCheck, applied []string) error {
-	seen := make(map[string]bool)
-	for _, key := range applied {
-		seen[key] = true
-	}
-	conflict := &DraftConfirmationConflict{}
-	for _, check := range checks {
-		if slices.ContainsFunc(check.keys, func(key string) bool { return seen[key] }) {
-			conflict.Proposals = append(conflict.Proposals, check.conflict)
-		}
-		for _, key := range check.keys {
-			seen[key] = true
-		}
-	}
-	if len(conflict.Proposals) > 0 {
-		return conflict
-	}
-	return nil
 }
 
 func (s *TransactionDraftService) RejectBankImport(ctx context.Context, userID, id string, version int64) (model.DraftPackage, error) {

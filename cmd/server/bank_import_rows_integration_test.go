@@ -27,16 +27,16 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 			"description": name, "signedAmount": amount, "screenshotId": screen, "screenshotRow": pos}
 	}
 	income := row("income", "Поступление", "page-a", 1, 155)
-	income["bank"], income["bankOperationId"], income["excluded"] = "Bank", "income-155", true
+	income["bank"], income["bankOperationId"], income["excluded"] = "Bank", "income-155", false
 	cash := row("transfer", "Выдача наличных", "page-a", 2, -75)
 	cash["toAccountId"] = f.personal
 	transfer := row("transfer", "Между счетами", "page-b", 1, -45)
-	unreadable := map[string]any{"accountId": f.shared, "description": "Нечитаемая дата", "screenshotId": "page-b", "screenshotRow": 2, "excluded": true}
+	unreadable := map[string]any{"accountId": f.shared, "description": "Нечитаемая дата", "screenshotId": "page-b", "screenshotRow": 2}
 	contradictory := row("expense", "Спорный тип", "page-b", 3, 11)
 	exact := row("income", "Поступление", "page-c", 1, 155)
 	exact["bank"], exact["bankOperationId"] = "Bank", "income-155"
 	possible := row("income", "Поступление", "page-d", 1, 155)
-	possible["includePossibleDuplicate"] = true
+	possible["excluded"] = false
 	rows := []map[string]any{income, cash, transfer, unreadable, contradictory, exact, possible}
 	args := map[string]any{"rows": rows}
 	link := callFinancialMCP[mcpBankDraft](t, session, bankImportTool, args)
@@ -62,9 +62,9 @@ func TestMCPBankImportKeepsRowsAndReviewDecisions(t *testing.T) {
 	require.Equal(t, model.BankImportAlreadyAccounted, report.Rows[5].Status)
 	require.False(t, *report.Rows[5].Selected)
 	require.Equal(t, "same_bank_operation", report.Rows[5].Matches[0].Reason)
-	require.Equal(t, model.BankImportPossibleDuplicate, report.Rows[6].Status)
+	require.Equal(t, model.BankImportSelected, report.Rows[6].Status)
 	require.True(t, *report.Rows[6].Selected)
-	require.Equal(t, "same_details", report.Rows[6].Matches[0].Reason)
+	require.Equal(t, "same_values", report.Rows[6].Matches[0].Reason)
 
 	patch := func(pos string, version int64, field string, value any) testDraft {
 		t.Helper()

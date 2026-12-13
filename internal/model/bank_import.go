@@ -8,19 +8,19 @@ import (
 const BankImportDraftSource = "bank_import"
 
 type BankImportRequest struct {
-	Rows     []BankImportRow
-	Controls []BankImportControl
+	Selection map[int]bool
+	Rows      []BankImportRow
+	Controls  []BankImportControl
 	// An open package being revised is omitted from the match search.
 	ExistingPackageID string
 }
 
 type BankImportRowEdit struct {
-	Version                  int64
-	Position                 int
-	Row                      *BankImportRow
-	Details                  *BankImportTransactionDetails
-	Excluded                 *bool
-	RestorePossibleDuplicate bool
+	Version  int64
+	Position int
+	Row      *BankImportRow
+	Details  *BankImportTransactionDetails
+	Excluded *bool
 }
 
 type BankImportDecision string

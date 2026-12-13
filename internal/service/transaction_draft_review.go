@@ -57,10 +57,7 @@ func applyBankRowEdit(row *model.BankImportRow, state model.BankImportRowState, 
 		}
 		*row = correctedBankImportRow(*row, *edit.Row)
 		state.Corrected, state.Details = true, edit.Details
-		switch {
-		case edit.RestorePossibleDuplicate && original.Status == model.BankImportPossibleDuplicate:
-			state.Decision = model.BankImportRestore
-		case state.Decision == model.BankImportLegacyReview:
+		if state.Decision == model.BankImportLegacyReview {
 			state.Decision = ""
 		}
 	} else if *edit.Excluded {

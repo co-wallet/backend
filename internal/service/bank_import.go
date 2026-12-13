@@ -59,7 +59,9 @@ type bankImportItem struct {
 }
 
 func (s *BankImportService) Review(ctx context.Context, userID string, req model.BankImportRequest) (model.BankImportReview, error) {
-	return s.review(ctx, userID, req, nil)
+	states := make(map[int]model.BankImportRowState)
+	applyBankImportSelection(states, req.Selection)
+	return s.review(ctx, userID, req, states)
 }
 
 func (s *BankImportService) review(ctx context.Context, userID string, req model.BankImportRequest, states map[int]model.BankImportRowState) (model.BankImportReview, error) {
