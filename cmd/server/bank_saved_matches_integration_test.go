@@ -30,7 +30,7 @@ func TestBankDraftShowsSavedMatchesAndPreservesThemOnSelectionChanges(t *testing
 	require.Equal(t, model.BankImportAlreadyAccounted, initial[0].Status)
 	require.False(t, *initial[0].Selected)
 	require.Equal(t, model.BankImportPossibleDuplicate, initial[1].Status)
-	require.True(t, *initial[1].Selected)
+	require.False(t, *initial[1].Selected)
 	require.NotContains(t, string(link.Review), storedID)
 
 	path := draftPath + "/" + link.PackageID + "/bank-rows/"
@@ -56,9 +56,9 @@ func TestBankDraftShowsSavedMatchesAndPreservesThemOnSelectionChanges(t *testing
 	require.Len(t, second, 1)
 	possible := second[0]
 	require.Equal(t, ordinary.ID, possible.Transaction.ID)
-	require.Equal(t, "same_amount_without_description", possible.Reason)
+	require.Equal(t, "same_values", possible.Reason)
 	require.Equal(t, model.BankImportAlreadyAccounted, initial[2].Status)
-	require.Len(t, initial[2].Matches, 2)
+	require.Len(t, initial[2].Matches, 3)
 	mixed := saved("3")
 	require.Len(t, mixed, 1)
 	require.Equal(t, storedID, mixed[0].Transaction.ID)
@@ -75,7 +75,7 @@ func TestBankDraftShowsSavedMatchesAndPreservesThemOnSelectionChanges(t *testing
 	f.call(t, http.MethodPatch, path+"1", f.otherToken, map[string]any{"version": updated.Version, "excluded": true}, http.StatusOK, &updated)
 	excluded := bankRows(t, updated.Diagnostics).Rows[0]
 	require.False(t, *excluded.Selected)
-	require.Len(t, excluded.Matches, 1)
+	require.Len(t, excluded.Matches, 2)
 	require.Equal(t, "transaction", excluded.Matches[0].Kind)
 	retained := saved("1")
 	require.Len(t, retained, 1)

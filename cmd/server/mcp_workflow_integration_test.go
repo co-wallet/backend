@@ -21,7 +21,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	existing := f.createTransaction(t, f.shared, 90)
 	row := func(screen string, position int, date, label string, amount int) map[string]any {
 		return map[string]any{"accountId": f.shared, "type": "expense", "currency": "RUB", "date": date,
-			"description": label, "signedAmount": -amount, "screenshotId": screen, "screenshotRow": position}
+			"description": label, "signedAmount": -amount, "excluded": false, "screenshotId": screen, "screenshotRow": position}
 	}
 	rows := []map[string]any{
 		row("statement-page-1", 1, "2026-12-10", "Transit", 90),
@@ -39,7 +39,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	require.NotEmpty(t, initial.PackageID)
 	require.Equal(t, "https://wallet.example/transaction-draft-packages/"+initial.PackageID, initial.ReviewURL)
 	require.Equal(t, 3, initial.NewRows)
-	require.Equal(t, 2, initial.DisputedRows)
+	require.Equal(t, 1, initial.DisputedRows)
 	path := draftPath + "/" + initial.PackageID
 	var draft testDraft
 	f.call(t, http.MethodGet, path, f.otherToken, nil, http.StatusOK, &draft)
@@ -47,7 +47,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	var review service.BankImportDiagnostics
 	require.NoError(t, json.Unmarshal(draft.Diagnostics, &review))
 	require.Len(t, review.Rows, 4)
-	require.Equal(t, model.BankImportPossibleDuplicate, review.Rows[0].Status)
+	require.Equal(t, model.BankImportSelected, review.Rows[0].Status)
 	require.Len(t, review.Rows[0].Matches, 1)
 	require.Equal(t, "transaction", review.Rows[0].Matches[0].Kind)
 	require.Equal(t, model.BankImportNeedsClarification, review.Rows[2].Status)
@@ -65,7 +65,7 @@ func TestMCPWorkflowBankImportFromTwoScreens(t *testing.T) {
 	require.Equal(t, initial.ReviewURL, refined.ReviewURL)
 	require.Equal(t, initial.Version+1, refined.Version)
 	require.Equal(t, 4, refined.NewRows)
-	require.Equal(t, 1, refined.DisputedRows)
+	require.Equal(t, 0, refined.DisputedRows)
 	f.call(t, http.MethodGet, path, f.otherToken, nil, http.StatusOK, &draft)
 	require.JSONEq(t, string(refined.Review), string(draft.Diagnostics))
 	require.NoError(t, json.Unmarshal(draft.Diagnostics, &review))

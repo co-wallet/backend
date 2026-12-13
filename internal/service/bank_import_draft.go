@@ -44,7 +44,11 @@ func (s *TransactionDraftService) PrepareBankImport(ctx context.Context, userID 
 }
 
 func bankImportSubmissionKey(req model.BankImportRequest) (string, error) {
-	data, err := json.Marshal(req)
+	data, err := json.Marshal(struct {
+		Rows              []model.BankImportRow
+		Controls          []model.BankImportControl
+		ExistingPackageID string
+	}{req.Rows, req.Controls, req.ExistingPackageID})
 	if err != nil {
 		return "", fmt.Errorf("encode bank import submission: %w", err)
 	}
@@ -63,7 +67,7 @@ func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key, legac
 	if id != "" && draft.Status() != model.DraftPackageOpen {
 		return model.DraftPackage{}, fmt.Errorf("bank import package is finalized or changed: %w", apperr.ErrConflict)
 	}
-	if draft.ID != "" && (id == "" || knownBankImportSubmission(draft.BankImport, key) || knownBankImportSubmission(draft.BankImport, legacyKey)) {
+	if reuseBankImport(draft, id, key, legacyKey, req.Selection) {
 		return w.visible(ctx, draft)
 	}
 	if err := w.reviseBankImport(ctx, draft, req.Rows, version); err != nil {
@@ -74,7 +78,7 @@ func (w draftWork) prepareBankImport(ctx context.Context, userID, id, key, legac
 	}
 	draft.BankImport.CurrentKey = key
 	draft.BankImport.Submission = &req
-	bankImportRowStates(draft.BankImport)
+	applyBankImportSelection(bankImportRowStates(draft.BankImport), req.Selection)
 	return w.saveBankImport(ctx, draft)
 }
 
@@ -261,4 +265,25 @@ func (w draftWork) hideInaccessibleBankImport(ctx context.Context, draft *model.
 		return nil
 	}
 	return err
+}
+
+func reuseBankImport(draft model.DraftPackage, id, key, legacyKey string, selection map[int]bool) bool {
+	if draft.ID == "" {
+		return false
+	}
+	if id == "" {
+		return true
+	}
+	return len(selection) == 0 && (knownBankImportSubmission(draft.BankImport, key) || knownBankImportSubmission(draft.BankImport, legacyKey))
+}
+
+func applyBankImportSelection(states map[int]model.BankImportRowState, selection map[int]bool) {
+	for position, selected := range selection {
+		state := states[position]
+		state.Decision = model.BankImportExclude
+		if selected {
+			state.Decision = model.BankImportRestore
+		}
+		states[position] = state
+	}
 }
